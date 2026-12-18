@@ -1,0 +1,10 @@
+{
+  "name": "HospiShield",
+  "image": "mcr.microsoft.com/devcontainers/universal:2",
+  "forwardPorts": [5173, 8000],
+  "portsAttributes": {
+    "5173": { "label": "Frontend", "onAutoForward": "openPreview" },
+    "8000": { "label": "Backend API" }
+  },
+  "postCreateCommand": "python3 scripts/manage.py setup"
+}
