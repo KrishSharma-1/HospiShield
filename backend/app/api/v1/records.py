@@ -131,6 +131,7 @@ def list_records(
                 session_id=session.token_jti,
             )
         )
+        db.flush()
         evaluate_record_access(
             db,
             user=user,
@@ -196,6 +197,7 @@ def get_record(
             session_id=session.token_jti,
         )
     )
+    db.flush()
     evaluate_record_access(
         db,
         user=user,

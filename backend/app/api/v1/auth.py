@@ -250,6 +250,7 @@ def login(
             is_unfamiliar_context=unfamiliar,
         )
     )
+    db.flush()
     sec_ev = evaluate_login_security(
         db,
         user=user,

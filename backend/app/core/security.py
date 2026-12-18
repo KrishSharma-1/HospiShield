@@ -21,10 +21,21 @@ from app.core.config import get_settings
 
 _password_hasher = PasswordHasher()
 ENC_PREFIX = "enc:v"
+_clock_override: Optional[datetime] = None
+
+
+def set_clock_override(dt: Optional[datetime]) -> None:
+    """Override utc_now() for deterministic multi-day simulation/evaluation runs (dev only)."""
+    global _clock_override
+    if dt is not None and get_settings().APP_ENV.lower() != "development":
+        raise RuntimeError("Clock override is strictly prohibited outside development environment.")
+    _clock_override = dt
 
 
 def utc_now() -> datetime:
-    """Return timezone-aware UTC timestamp."""
+    """Return timezone-aware UTC timestamp (or deterministic override in evaluation)."""
+    if _clock_override is not None:
+        return _clock_override
     return datetime.now(timezone.utc)
 
 
@@ -206,8 +217,19 @@ def create_jwt_token(
 
 
 def decode_jwt_token(token: str) -> Dict[str, Any]:
-    """Decode and validate a JWT token."""
+    """Decode and validate a JWT token (honoring deterministic clock override in dev/eval)."""
     settings = get_settings()
+    if _clock_override is not None:
+        payload = jwt.decode(
+            token,
+            settings.JWT_SECRET_KEY,
+            algorithms=[settings.JWT_ALGORITHM],
+            options={"verify_exp": False, "verify_iat": False},
+        )
+        exp = payload.get("exp")
+        if exp is None or float(exp) < utc_now().timestamp():
+            raise jwt.ExpiredSignatureError("Token has expired")
+        return payload
     return jwt.decode(token, settings.JWT_SECRET_KEY, algorithms=[settings.JWT_ALGORITHM])
 
 

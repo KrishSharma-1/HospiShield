@@ -528,10 +528,15 @@ def evaluate_login_security(
         ).all()
         distinct_subnets = {ip_subnet(item.ip_address) for item in recent_successes}
         active_sessions = db.scalars(
-            select(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+            select(UserSession).where(
+                UserSession.user_id == user.id,
+                UserSession.revoked_at.is_(None),
+                UserSession.expires_at > now,
+            )
         ).all()
         active_subnets = {ip_subnet(s.ip_address) for s in active_sessions}
-        if len(distinct_subnets | active_subnets) >= 2 and ip_subnet(ip_address) not in active_subnets:
+        all_subnets = distinct_subnets | active_subnets | {ip_subnet(ip_address)}
+        if len(all_subnets) >= 2 and ip_subnet(ip_address) not in active_subnets:
             factors = [
                 {
                     "factor": "impossible_travel",

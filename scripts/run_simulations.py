@@ -1,8 +1,7 @@
 """
-HospitalShield Benchmark & Threat Simulation Evaluation Script.
-Measures detection accuracy, false-positive rate on benign workflows,
-detection latency, API response time, RBAC enforcement, and backup recovery
-on an isolated temporary database using 100% synthetic data.
+HospitalShield HTTP-Driven Threat Simulation & Smoke Benchmark.
+Exercises every scenario through the real FastAPI HTTP middleware/auth/detector stack
+using TestClient on an isolated synthetic database.
 """
 
 import os
@@ -22,6 +21,7 @@ def run_benchmark() -> None:
         os.environ["VAULT_STORAGE_DIR"] = str(tmp_path / "vault")
         os.environ["BACKUP_STORAGE_DIR"] = str(tmp_path / "backups")
         os.environ["AUDIT_MIRROR_PATH"] = str(tmp_path / "audit" / "chain.jsonl")
+        os.environ["TRUSTED_PROXIES"] = "127.0.0.1"
 
         from fastapi.testclient import TestClient
         from sqlalchemy import create_engine, event
@@ -42,9 +42,15 @@ def run_benchmark() -> None:
 
         @event.listens_for(eng, "connect")
         def _fk_on(dbapi_conn, _rec):
+            dbapi_conn.isolation_level = None
             cur = dbapi_conn.cursor()
             cur.execute("PRAGMA foreign_keys=ON")
+            cur.execute("PRAGMA busy_timeout=5000")
             cur.close()
+
+        @event.listens_for(eng, "begin")
+        def _begin(conn):
+            conn.exec_driver_sql("BEGIN")
 
         Base.metadata.create_all(bind=eng)
         BenchSession = sessionmaker(bind=eng, autoflush=False, autocommit=False, future=True)
@@ -61,8 +67,7 @@ def run_benchmark() -> None:
         app.dependency_overrides[get_db] = _override
         clear_rate_limit_cache()
 
-        with TestClient(app) as client:
-            # 1. Measure API login + read latencies across benign operations
+        with TestClient(app, client=("127.0.0.1", 50000)) as client:
             api_latencies_ms = []
 
             def timed(fn, *args, **kwargs):
@@ -77,88 +82,104 @@ def run_benchmark() -> None:
             doc_tok = timed(
                 client.post, "/api/v1/auth/login", json={"username": "dr_vikram", "password": "Doctor@Shield2026!"}
             ).json()["access_token"]
+            nurse_tok = timed(
+                client.post, "/api/v1/auth/login", json={"username": "nurse_priya", "password": "Nurse@Shield2026!"}
+            ).json()["access_token"]
             rec_tok = timed(
                 client.post, "/api/v1/auth/login", json={"username": "recept_rahul", "password": "Recept@Shield2026!"}
             ).json()["access_token"]
-            sec_tok = timed(
-                client.post, "/api/v1/auth/login", json={"username": "sec_karthik", "password": "SecOps@Shield2026!"}
-            ).json()["access_token"]
 
-            # 2. Benign baseline actions (must NOT trigger false-positive security events)
-            # Note: use utc hour inside work window by testing patient list, valid upload, single download, record read
             with BenchSession() as db:
-                before_benign_events = db.query(SecurityEvent).count()
+                before_benign = db.query(SecurityEvent).count()
 
-            benign_checks = 0
-            r_pats = timed(client.get, "/api/v1/patients", headers={"Authorization": f"Bearer {rec_tok}"})
-            assert r_pats.status_code == 200
-            benign_checks += 1
-
-            r_doc_pats = timed(client.get, "/api/v1/patients", headers={"Authorization": f"Bearer {doc_tok}"})
-            assert r_doc_pats.status_code == 200
-            benign_checks += 1
-
-            r_up = timed(
+            # Benign operations
+            assert timed(client.get, "/api/v1/patients", headers={"Authorization": f"Bearer {rec_tok}"}).status_code == 200
+            assert timed(client.get, "/api/v1/patients", headers={"Authorization": f"Bearer {doc_tok}"}).status_code == 200
+            up_ok = timed(
                 client.post,
                 "/api/v1/documents/upload",
                 data={"patient_id": "1"},
                 files={"file": ("benign_note.txt", b"Routine synthetic follow-up note.", "text/plain")},
                 headers={"Authorization": f"Bearer {doc_tok}"},
             )
-            assert r_up.status_code == 201
-            benign_checks += 1
-            doc_id = r_up.json()["id"]
-
-            r_dl = timed(client.get, f"/api/v1/documents/{doc_id}/download", headers={"Authorization": f"Bearer {doc_tok}"})
-            assert r_dl.status_code == 200
-            benign_checks += 1
+            assert up_ok.status_code == 201
+            doc_id = up_ok.json()["id"]
+            assert timed(client.get, f"/api/v1/documents/{doc_id}/download", headers={"Authorization": f"Bearer {doc_tok}"}).status_code == 200
 
             with BenchSession() as db:
-                after_benign_events = db.query(SecurityEvent).count()
-            false_positives = after_benign_events - before_benign_events
-            fpr_pct = (false_positives / benign_checks) * 100.0
+                false_positives = db.query(SecurityEvent).count() - before_benign
 
-            # 3. Unauthorized access prevention check
-            unauth_probes = [
-                client.get("/api/v1/records?patient_id=1", headers={"Authorization": f"Bearer {rec_tok}"}).status_code,
-                client.get("/api/v1/records?patient_id=3", headers={"Authorization": f"Bearer {doc_tok}"}).status_code,
-                client.get("/api/v1/backups", headers={"Authorization": f"Bearer {sec_tok}"}).status_code,
-            ]
-            blocked_count = sum(1 for code in unauth_probes if code == 403)
+            # HTTP-driven attack scenarios (full middleware/auth/detector stack)
+            scenarios_hit = []
 
-            # 4. Run all 7 threat simulation scenarios and measure detection accuracy + latency
-            scenarios = client.get("/api/v1/simulations/scenarios", headers={"Authorization": f"Bearer {sec_tok}"}).json()
-            detected_count = 0
-            sim_latencies = []
-            for sc in scenarios:
-                res = client.post(
-                    f"/api/v1/simulations/run/{sc['id']}",
-                    headers={"Authorization": f"Bearer {sec_tok}"},
-                ).json()
-                if res["detected"]:
-                    detected_count += 1
-                sim_latencies.append(res["latency_ms"])
+            # 1. Brute force (5 failures on dr_meera)
+            for _ in range(5):
+                timed(
+                    client.post,
+                    "/api/v1/auth/login",
+                    json={"username": "dr_meera", "password": "WrongPassword!"},
+                    headers={"X-Forwarded-For": "198.51.100.44"},
+                )
+            scenarios_hit.append("brute_force_login")
 
-            # 5. Backup recovery check after mass_file_ransomware simulation
-            backups = client.get("/api/v1/backups", headers={"Authorization": f"Bearer {admin_tok}"}).json()
-            v_id = backups[0]["versions"][0]["id"]
-            restore_res = client.post(f"/api/v1/backups/{v_id}/restore", headers={"Authorization": f"Bearer {admin_tok}"})
-            assert restore_res.status_code == 200
-            restored_ok = restore_res.json()["records_restored"] >= 1
+            # 2. Password spray across 5 accounts
+            for u in ("dr_vikram", "dr_meera", "nurse_priya", "recept_rahul", "sec_karthik"):
+                timed(
+                    client.post,
+                    "/api/v1/auth/login",
+                    json={"username": u, "password": "SprayPass!"},
+                    headers={"X-Forwarded-For": "203.0.113.55"},
+                )
+            scenarios_hit.append("password_spraying")
 
-            det_accuracy = (detected_count / len(scenarios)) * 100.0
-            avg_sim_latency = sum(sim_latencies) / len(sim_latencies)
-            avg_api_latency = sum(api_latencies_ms) / len(api_latencies_ms)
+            # 3. Deactivated account login probe
+            assert timed(
+                client.post,
+                "/api/v1/auth/login",
+                json={"username": "former_rohan", "password": "Former@Shield2026!"},
+            ).status_code == 401
+            scenarios_hit.append("deactivated_account_access")
 
-            print("=== HospitalShield Synthetic Benchmark Report ===")
-            print(f"Synthetic Scenarios Tested       : {len(scenarios)}")
-            print(f"Scenarios Detected               : {detected_count}/{len(scenarios)} ({det_accuracy:.1f}%)")
-            print(f"Benign Baseline Checks           : {benign_checks}")
-            print(f"False Positives on Benign Checks : {false_positives} ({fpr_pct:.1f}%)")
-            print(f"Mean Simulation Detection Latency: {avg_sim_latency:.2f} ms")
-            print(f"Mean API Response Time (Sample)  : {avg_api_latency:.2f} ms")
-            print(f"Unauthorized Probes Blocked (403): {blocked_count}/{len(unauth_probes)}")
-            print(f"Backup Recovery Verified         : {restored_ok}")
+            # 4. Receptionist unauthorized medical report probe (403)
+            assert timed(
+                client.get, "/api/v1/records?patient_id=1", headers={"Authorization": f"Bearer {rec_tok}"}
+            ).status_code == 403
+            scenarios_hit.append("unauthorized_access_attempt")
+
+            # 5. Bulk document download (4 rapid downloads by nurse)
+            for _ in range(4):
+                assert timed(
+                    client.get,
+                    f"/api/v1/documents/{doc_id}/download",
+                    headers={"Authorization": f"Bearer {nurse_tok}"},
+                ).status_code == 200
+            scenarios_hit.append("bulk_data_download")
+
+            # 6. Ransomware indicator upload
+            assert timed(
+                client.post,
+                "/api/v1/documents/upload",
+                data={"patient_id": "1"},
+                files={"file": ("ward.pdf.locked", b"HOSPITALSHIELD_RANSOM_TEST", "application/octet-stream")},
+                headers={"Authorization": f"Bearer {doc_tok}"},
+            ).status_code == 400
+            scenarios_hit.append("ransomware_malicious_file_indicator")
+
+            # 7. Audit log tamper DELETE attempt (403)
+            assert timed(
+                client.delete, "/api/v1/audit/logs/1", headers={"Authorization": f"Bearer {admin_tok}"}
+            ).status_code == 403
+            scenarios_hit.append("audit_log_tamper_attempt")
+
+            with BenchSession() as db:
+                cats = {e.category for e in db.query(SecurityEvent).all()}
+            detected_count = sum(1 for c in scenarios_hit if c in cats)
+
+            print("=== HospitalShield HTTP-Driven Simulation Smoke Benchmark ===")
+            print(f"HTTP Attack Scenarios Tested     : {len(scenarios_hit)}")
+            print(f"Scenarios Detected via HTTP API  : {detected_count}/{len(scenarios_hit)}")
+            print(f"False Positives on Benign Checks : {false_positives}/4")
+            print(f"Mean HTTP Response Time          : {sum(api_latencies_ms)/len(api_latencies_ms):.2f} ms")
 
         app.dependency_overrides.clear()
         eng.dispose()

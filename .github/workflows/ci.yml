@@ -27,6 +27,8 @@ jobs:
         run: mypy app
       - name: Run pytest
         run: pytest -v
+      - name: Run 32-day HTTP accuracy evaluation gate
+        run: python -m app.evaluate --min-precision 0.85 --min-recall 0.80
 
   frontend:
     runs-on: ubuntu-latest
