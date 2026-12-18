@@ -6,10 +6,13 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
-from app.api.deps import get_current_session, get_request_id, require_roles
+from app.api.deps import get_client_ip, get_current_session, get_request_id, require_roles
 from app.core.database import get_db
 from app.core.security import hash_password
-from app.models import Department, LoginLockout, Role, SecurityPolicy, User, UserSession
+from app.detection.baselines import get_or_create_baseline
+from app.detection.engine import evaluate_privileged_action_burst
+from app.models import Department, LoginLockout, Role, RosterException, SecurityPolicy, User, UserSession
+from app.schemas.security import RosterExceptionCreate, RosterExceptionOut, UserBaselineOut
 from app.schemas.users import (
     DepartmentOut,
     PolicyOut,
@@ -113,6 +116,8 @@ def create_user(
         request_id=get_request_id(request),
         details={"username": user.username, "role": role.name, "department": dept.code},
     )
+    db.flush()
+    evaluate_privileged_action_burst(db, user=admin, action="user.create", source_ip=get_client_ip(request))
     db.commit()
     created = db.scalar(
         select(User).options(joinedload(User.role), joinedload(User.department)).where(User.id == user.id)
@@ -171,6 +176,8 @@ def update_user(
         request_id=get_request_id(request),
         details=changes,
     )
+    db.flush()
+    evaluate_privileged_action_burst(db, user=admin, action="user.update", source_ip=get_client_ip(request))
     db.commit()
     updated = db.scalar(
         select(User).options(joinedload(User.role), joinedload(User.department)).where(User.id == user_id)
@@ -251,6 +258,8 @@ def update_policy(
         request_id=get_request_id(request),
         details={"old_value": old_val, "new_value": policy.value},
     )
+    db.flush()
+    evaluate_privileged_action_burst(db, user=admin, action="policy.update", source_ip=get_client_ip(request))
     db.commit()
     db.refresh(policy)
     return PolicyOut(
@@ -259,4 +268,102 @@ def update_policy(
         value=policy.value,
         description=policy.description,
         updated_at=policy.updated_at,
+    )
+
+
+@router.get("/roster-exceptions", response_model=List[RosterExceptionOut])
+def list_roster_exceptions(
+    _user: User = Depends(require_roles("admin", "security_officer")),
+    db: Session = Depends(get_db),
+):
+    rows = db.scalars(select(RosterException).order_by(RosterException.start_at.desc())).all()
+    uname_map = {u.id: u.username for u in db.scalars(select(User)).all()}
+    return [
+        RosterExceptionOut(
+            id=r.id,
+            user_id=r.user_id,
+            username=uname_map.get(r.user_id, "unknown"),
+            exception_type=r.exception_type,
+            reason=r.reason,
+            start_at=r.start_at,
+            end_at=r.end_at,
+            created_at=r.created_at,
+        )
+        for r in rows
+    ]
+
+
+@router.post("/roster-exceptions", response_model=RosterExceptionOut, status_code=status.HTTP_201_CREATED)
+def create_roster_exception(
+    payload: RosterExceptionCreate,
+    request: Request,
+    admin: User = Depends(require_roles("admin")),
+    session: UserSession = Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, payload.user_id)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    if payload.end_at <= payload.start_at:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="end_at must be after start_at.")
+
+    row = RosterException(
+        user_id=target.id,
+        exception_type=payload.exception_type,
+        reason=payload.reason.strip(),
+        start_at=payload.start_at,
+        end_at=payload.end_at,
+        created_by=admin.id,
+    )
+    db.add(row)
+    db.flush()
+    write_audit_log(
+        db,
+        user_id=admin.id,
+        action="roster_exception.create",
+        resource_type="user",
+        resource_id=str(target.id),
+        result="success",
+        session_id=session.token_jti,
+        request_id=get_request_id(request),
+        details={"type": row.exception_type, "reason": row.reason},
+    )
+    db.commit()
+    db.refresh(row)
+    return RosterExceptionOut(
+        id=row.id,
+        user_id=row.user_id,
+        username=target.username,
+        exception_type=row.exception_type,
+        reason=row.reason,
+        start_at=row.start_at,
+        end_at=row.end_at,
+        created_at=row.created_at,
+    )
+
+
+@router.get("/users/{user_id}/baseline", response_model=UserBaselineOut)
+def get_user_baseline(
+    user_id: int,
+    _user: User = Depends(require_roles("admin", "security_officer")),
+    db: Session = Depends(get_db),
+):
+    target = db.get(User, user_id)
+    if not target:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
+    b = get_or_create_baseline(db, target)
+    db.commit()
+    return UserBaselineOut(
+        user_id=b.user_id,
+        usual_hours_json=b.usual_hours_json,
+        usual_ips_json=b.usual_ips_json,
+        usual_subnets_json=b.usual_subnets_json,
+        usual_patients_json=b.usual_patients_json,
+        usual_departments_json=b.usual_departments_json,
+        avg_daily_views=b.avg_daily_views,
+        std_daily_views=b.std_daily_views,
+        avg_daily_downloads=b.avg_daily_downloads,
+        std_daily_downloads=b.std_daily_downloads,
+        sample_count=b.sample_count,
+        updated_at=b.updated_at,
     )

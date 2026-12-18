@@ -66,7 +66,11 @@ class SecurityEvent(Base):
     status: Mapped[str] = mapped_column(String(24), default="open", nullable=False)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     metadata_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    risk_factors_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    unusual_summary: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    occurrence_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
 
     incident_links: Mapped[List["IncidentEvent"]] = relationship(back_populates="event", cascade="all, delete-orphan")
 
@@ -80,9 +84,11 @@ class SecurityIncident(Base):
     severity: Mapped[str] = mapped_column(String(16), nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="open", nullable=False, index=True)
     assigned_officer_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    primary_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     summary: Mapped[str] = mapped_column(Text, nullable=False)
     investigation_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     resolution_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    timeline_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
@@ -125,3 +131,57 @@ class SecurityPolicy(Base):
     description: Mapped[str] = mapped_column(String(255), nullable=False)
     updated_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class UserBaseline(Base):
+    """Per-user behavioural baseline updated incrementally from observed normal activity."""
+
+    __tablename__ = "user_baselines"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    usual_hours_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    usual_ips_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    usual_subnets_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    usual_patients_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    usual_departments_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)
+    avg_daily_views: Mapped[str] = mapped_column(String(32), default="4.0", nullable=False)
+    std_daily_views: Mapped[str] = mapped_column(String(32), default="2.0", nullable=False)
+    avg_daily_downloads: Mapped[str] = mapped_column(String(32), default="1.0", nullable=False)
+    std_daily_downloads: Mapped[str] = mapped_column(String(32), default="1.0", nullable=False)
+    sample_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+
+
+class RosterException(Base):
+    """Authorized on-call, shift-swap, or overtime windows suppressing false off-hours alerts."""
+
+    __tablename__ = "roster_exceptions"
+    __table_args__ = (Index("ix_roster_user_window", "user_id", "start_at", "end_at"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    exception_type: Mapped[str] = mapped_column(String(32), default="on_call", nullable=False)
+    reason: Mapped[str] = mapped_column(String(255), nullable=False)
+    start_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    end_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class BreakGlassSession(Base):
+    """Time-limited, justified emergency clinical access reviewed post-incident."""
+
+    __tablename__ = "break_glass_sessions"
+    __table_args__ = (Index("ix_break_glass_user_patient", "user_id", "patient_id"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    patient_id: Mapped[int] = mapped_column(ForeignKey("patients.id", ondelete="CASCADE"), nullable=False)
+    justification: Mapped[str] = mapped_column(Text, nullable=False)
+    granted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    reviewed_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    review_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

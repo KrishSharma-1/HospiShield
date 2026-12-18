@@ -7,7 +7,18 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.v1 import audit, auth, backups, documents, patients, records, security, simulations, users
+from app.api.v1 import (
+    audit,
+    auth,
+    backups,
+    break_glass,
+    documents,
+    patients,
+    records,
+    security,
+    simulations,
+    users,
+)
 from app.core.config import get_settings
 
 settings = get_settings()
@@ -72,6 +83,7 @@ for router in (
     patients.router,
     records.router,
     documents.router,
+    break_glass.router,
     security.router,
     audit.router,
     backups.router,

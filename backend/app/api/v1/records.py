@@ -14,7 +14,7 @@ from app.api.deps import (
     get_request_id,
 )
 from app.core.database import get_db
-from app.detection.engine import evaluate_access_violation, evaluate_work_hours_access
+from app.detection.engine import evaluate_access_violation, evaluate_record_access
 from app.models import (
     AccessLog,
     Department,
@@ -111,7 +111,7 @@ def list_records(
     )
     if patient_id is not None:
         stmt = stmt.where(PatientRecord.patient_id == patient_id)
-    if role in ("doctor", "nurse"):
+    elif role in ("doctor", "nurse"):
         stmt = stmt.join(
             PatientAssignment,
             (PatientAssignment.patient_id == Patient.id)
@@ -131,7 +131,14 @@ def list_records(
                 session_id=session.token_jti,
             )
         )
-        evaluate_work_hours_access(db, user=user, patient_id=patient_id, source_ip=ip)
+        evaluate_record_access(
+            db,
+            user=user,
+            patient_id=patient_id,
+            department_id=rows[0][0].department_id if rows else None,
+            confidentiality_level=rows[0][0].confidentiality_level if rows else "confidential",
+            source_ip=ip,
+        )
         write_audit_log(
             db,
             user_id=user.id,
@@ -189,7 +196,14 @@ def get_record(
             session_id=session.token_jti,
         )
     )
-    evaluate_work_hours_access(db, user=user, patient_id=rec.patient_id, source_ip=ip)
+    evaluate_record_access(
+        db,
+        user=user,
+        patient_id=rec.patient_id,
+        department_id=rec.department_id,
+        confidentiality_level=rec.confidentiality_level,
+        source_ip=ip,
+    )
     write_audit_log(
         db,
         user_id=user.id,

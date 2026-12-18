@@ -21,11 +21,14 @@ from app.models.rbac import (
 from app.models.security import (
     AccessLog,
     AuditLog,
+    BreakGlassSession,
     IncidentEvent,
     Notification,
+    RosterException,
     SecurityEvent,
     SecurityIncident,
     SecurityPolicy,
+    UserBaseline,
 )
 
 __all__ = [
@@ -44,11 +47,14 @@ __all__ = [
     "MedicalDocument",
     "AccessLog",
     "AuditLog",
+    "BreakGlassSession",
     "SecurityEvent",
     "SecurityIncident",
     "IncidentEvent",
     "Notification",
+    "RosterException",
     "SecurityPolicy",
+    "UserBaseline",
     "Backup",
     "BackupVersion",
 ]

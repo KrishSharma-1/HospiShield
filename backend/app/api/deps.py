@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import decode_jwt_token, utc_now
+from app.detection.baselines import has_active_break_glass
 from app.detection.engine import evaluate_access_violation
 from app.models import PatientAssignment, Role, User, UserSession
 from app.services.audit_service import write_audit_log
@@ -209,6 +210,8 @@ def assert_patient_clinical_access(
         )
     )
     if not assigned:
+        if has_active_break_glass(db, user.id, patient_id) is not None:
+            return
         evaluate_access_violation(
             db,
             user=user,

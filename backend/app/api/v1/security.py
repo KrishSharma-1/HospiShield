@@ -56,7 +56,11 @@ def _to_event_out(ev: SecurityEvent, username_map: dict[int, str]) -> SecurityEv
         status=ev.status,
         is_simulated=ev.is_simulated,
         metadata_json=ev.metadata_json,
+        risk_factors_json=ev.risk_factors_json,
+        unusual_summary=ev.unusual_summary,
+        occurrence_count=ev.occurrence_count,
         detected_at=ev.detected_at,
+        last_seen_at=ev.last_seen_at,
     )
 
 
@@ -69,9 +73,11 @@ def _to_incident_out(inc: SecurityIncident, user_map: dict[int, str]) -> Inciden
         status=inc.status,
         assigned_officer_id=inc.assigned_officer_id,
         assigned_officer_name=user_map.get(inc.assigned_officer_id) if inc.assigned_officer_id else None,
+        primary_user_id=inc.primary_user_id,
         summary=inc.summary,
         investigation_notes=inc.investigation_notes,
         resolution_notes=inc.resolution_notes,
+        timeline_json=inc.timeline_json,
         linked_event_ids=[link.event_id for link in inc.event_links],
         created_at=inc.created_at,
         updated_at=inc.updated_at,

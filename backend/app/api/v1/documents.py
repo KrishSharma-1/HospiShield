@@ -94,7 +94,7 @@ def list_documents(
     stmt = select(MedicalDocument, Patient).join(Patient, MedicalDocument.patient_id == Patient.id)
     if patient_id is not None:
         stmt = stmt.where(MedicalDocument.patient_id == patient_id)
-    if role in ("doctor", "nurse"):
+    elif role in ("doctor", "nurse"):
         stmt = stmt.join(
             PatientAssignment,
             (PatientAssignment.patient_id == Patient.id)

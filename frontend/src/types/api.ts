@@ -157,7 +157,11 @@ export interface SecurityEventOut {
   status: string;
   is_simulated: boolean;
   metadata_json: string;
+  risk_factors_json?: string;
+  unusual_summary?: string;
+  occurrence_count?: number;
   detected_at: string;
+  last_seen_at?: string;
 }
 
 export interface IncidentOut {
@@ -168,9 +172,11 @@ export interface IncidentOut {
   status: 'open' | 'investigating' | 'resolved';
   assigned_officer_id: number | null;
   assigned_officer_name: string | null;
+  primary_user_id?: number | null;
   summary: string;
   investigation_notes: string;
   resolution_notes: string;
+  timeline_json?: string;
   linked_event_ids: number[];
   created_at: string;
   updated_at: string;

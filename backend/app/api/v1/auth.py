@@ -22,7 +22,7 @@ from app.core.security import (
     verify_password,
     verify_totp_code,
 )
-from app.detection.engine import evaluate_login_security, get_int_policy, get_policy_map
+from app.detection.engine import evaluate_login_security, evaluate_mfa_failure, get_int_policy, get_policy_map
 from app.models import LoginAttempt, LoginLockout, Role, User, UserSession
 from app.schemas.auth import (
     LoginRequest,
@@ -317,6 +317,8 @@ def verify_mfa(
             request_id=request_id,
             details={"ip": ip},
         )
+        db.flush()
+        evaluate_mfa_failure(db, user=user, ip_address=ip)
         db.commit()
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid MFA verification code.")
 

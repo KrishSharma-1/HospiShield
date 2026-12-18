@@ -20,7 +20,11 @@ class SecurityEventOut(BaseModel):
     status: str
     is_simulated: bool
     metadata_json: str
+    risk_factors_json: str = "[]"
+    unusual_summary: str = ""
+    occurrence_count: int = 1
     detected_at: datetime
+    last_seen_at: Optional[datetime] = None
 
 
 class SecurityEventUpdate(BaseModel):
@@ -50,9 +54,11 @@ class IncidentOut(BaseModel):
     status: str
     assigned_officer_id: Optional[int]
     assigned_officer_name: Optional[str]
+    primary_user_id: Optional[int] = None
     summary: str
     investigation_notes: str
     resolution_notes: str
+    timeline_json: str = "[]"
     linked_event_ids: List[int]
     created_at: datetime
     updated_at: datetime
@@ -180,3 +186,62 @@ class SimulationRunResponse(BaseModel):
     latency_ms: float
     events_generated: List[SecurityEventOut]
     details: Dict[str, Any]
+
+
+class BreakGlassCreate(BaseModel):
+    patient_id: int
+    justification: str = Field(..., min_length=10, max_length=1000)
+    duration_minutes: int = Field(default=60, ge=5, le=240)
+
+
+class BreakGlassReview(BaseModel):
+    review_notes: str = Field(..., min_length=3, max_length=2000)
+
+
+class BreakGlassOut(BaseModel):
+    id: int
+    user_id: int
+    username: str
+    patient_id: int
+    patient_mrn: str
+    justification: str
+    granted_at: datetime
+    expires_at: datetime
+    revoked_at: Optional[datetime]
+    reviewed_by: Optional[int]
+    review_notes: str
+    reviewed_at: Optional[datetime]
+
+
+class RosterExceptionCreate(BaseModel):
+    user_id: int
+    exception_type: str = Field(default="on_call", pattern=r"^(on_call|shift_swap|overtime)$")
+    reason: str = Field(..., min_length=3, max_length=255)
+    start_at: datetime
+    end_at: datetime
+
+
+class RosterExceptionOut(BaseModel):
+    id: int
+    user_id: int
+    username: str
+    exception_type: str
+    reason: str
+    start_at: datetime
+    end_at: datetime
+    created_at: datetime
+
+
+class UserBaselineOut(BaseModel):
+    user_id: int
+    usual_hours_json: str
+    usual_ips_json: str
+    usual_subnets_json: str
+    usual_patients_json: str
+    usual_departments_json: str
+    avg_daily_views: str
+    std_daily_views: str
+    avg_daily_downloads: str
+    std_daily_downloads: str
+    sample_count: int
+    updated_at: datetime

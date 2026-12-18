@@ -42,6 +42,7 @@ class Settings(BaseSettings):
 
     TRUSTED_PROXIES: str = ""
     REDIS_URL: str = ""
+    HOSPITAL_TIMEZONE: str = "Asia/Kolkata"
 
     VAULT_STORAGE_DIR: str = "./data/vault"
     BACKUP_STORAGE_DIR: str = "./data/backups"

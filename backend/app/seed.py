@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 from app.core.security import hash_password
+from app.detection.baselines import get_or_create_baseline
 from app.models import (
     AuditLog,
     BackupVersion,
@@ -88,11 +89,28 @@ ROLE_DEFINITIONS = {
 
 DEFAULT_POLICIES = [
     ("max_failed_logins", "5", "Failed login threshold before temporary account lockout"),
-    ("lockout_minutes", "15", "Duration in minutes for temporary account lockout"),
+    ("lockout_minutes", "15", "Base duration in minutes for exponential-backoff lockout"),
     ("bulk_download_threshold", "4", "Document downloads or record exports within 10 minutes triggering alert"),
+    ("mass_record_view_threshold", "8", "Patient record views within 10 minutes triggering mass-view alert"),
+    ("password_spray_user_threshold", "5", "Distinct failed usernames from one IP in 15m triggering spray alert"),
+    ("privileged_burst_threshold", "5", "Sensitive admin/policy actions within 5 minutes triggering burst alert"),
+    ("ransomware_burst_threshold", "4", "Rapid file uploads/blocks within 2 minutes triggering ransomware heuristic"),
+    ("dedup_cooldown_minutes", "10", "Minutes to deduplicate identical (user, category) alerts"),
     ("rate_limit_login_per_minute", "15", "Maximum login requests per minute per IP"),
     ("work_hours_alert_enabled", "true", "Flag clinical record access outside assigned staff shift hours"),
     ("require_mfa_for_privileged", "false", "Enforce TOTP MFA challenge for Admin and Security Officer logins"),
+    ("weight_new_ip", "15", "Risk score weight when login/access originates from unseen IP or subnet"),
+    ("weight_off_hours", "20", "Risk score weight for activity outside scheduled shift without roster exception"),
+    ("weight_outside_assignment", "30", "Risk score weight for accessing unassigned patient or forbidden role resource"),
+    ("weight_volume_zscore", "25", "Risk score weight for anomalous record view or download volume"),
+    ("weight_privileged_burst", "25", "Risk score weight for rapid burst of privileged admin actions"),
+    ("weight_sensitive_record", "20", "Risk score weight for anomalous VIP/restricted record access"),
+    ("weight_mfa_failure", "25", "Risk score weight for repeated MFA verification failures"),
+    ("weight_impossible_travel", "35", "Risk score weight for rapid subnet switching within 15 minutes"),
+    ("risk_threshold_low", "25", "Minimum weighted score for Low risk classification"),
+    ("risk_threshold_medium", "45", "Minimum weighted score for Medium risk classification"),
+    ("risk_threshold_high", "70", "Minimum weighted score for High risk classification"),
+    ("risk_threshold_critical", "90", "Minimum weighted score for Critical risk classification"),
 ]
 
 
@@ -170,6 +188,7 @@ def seed_database(db: Session) -> None:
             db.add(user)
             db.flush()
         user_map[uname] = user
+        get_or_create_baseline(db, user)
 
     for key, value, desc in DEFAULT_POLICIES:
         if not db.scalar(select(SecurityPolicy).where(SecurityPolicy.key == key)):

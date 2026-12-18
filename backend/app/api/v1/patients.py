@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_client_ip, get_current_session, get_request_id, require_roles
 from app.core.database import get_db
+from app.detection.baselines import has_active_break_glass
 from app.detection.engine import evaluate_access_violation
 from app.models import Department, Patient, PatientAssignment, Role, User, UserSession
 from app.schemas.clinical import (
@@ -142,7 +143,7 @@ def get_patient(
                 PatientAssignment.active.is_(True),
             )
         )
-        if not assigned:
+        if not assigned and has_active_break_glass(db, user.id, patient_id) is None:
             evaluate_access_violation(
                 db,
                 user=user,
