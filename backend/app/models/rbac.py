@@ -121,3 +121,21 @@ class LoginAttempt(Base):
     failure_reason: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     is_unfamiliar_context: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False, index=True)
+
+
+class LoginLockout(Base):
+    """Per-(username, ip_address) lockout tracking with exponential backoff."""
+
+    __tablename__ = "login_lockouts"
+    __table_args__ = (
+        UniqueConstraint("username", "ip_address", name="uq_login_lockout_user_ip"),
+        Index("ix_login_lockouts_user_ip", "username", "ip_address"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(64), nullable=False)
+    ip_address: Mapped[str] = mapped_column(String(64), nullable=False)
+    failed_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    lockout_level: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)

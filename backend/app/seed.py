@@ -2,14 +2,13 @@
 
 import json
 import uuid
-from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
 from app.core.database import SessionLocal
-from app.core.security import compute_audit_entry_hash, hash_password, utc_now
+from app.core.security import hash_password
 from app.models import (
     AuditLog,
     BackupVersion,
@@ -25,6 +24,7 @@ from app.models import (
     SecurityPolicy,
     User,
 )
+from app.services.audit_service import write_audit_log
 from app.services.backup_service import create_backup_snapshot
 
 ROLE_DEFINITIONS = {
@@ -94,28 +94,6 @@ DEFAULT_POLICIES = [
     ("work_hours_alert_enabled", "true", "Flag clinical record access outside assigned staff shift hours"),
     ("require_mfa_for_privileged", "false", "Enforce TOTP MFA challenge for Admin and Security Officer logins"),
 ]
-
-
-def _append_audit_mirror(entry: AuditLog) -> None:
-    settings = get_settings()
-    mirror_path = Path(settings.AUDIT_MIRROR_PATH)
-    mirror_path.parent.mkdir(parents=True, exist_ok=True)
-    record = {
-        "sequence_no": entry.sequence_no,
-        "user_id": entry.user_id,
-        "action": entry.action,
-        "resource_type": entry.resource_type,
-        "resource_id": entry.resource_id,
-        "result": entry.result,
-        "session_id": entry.session_id,
-        "request_id": entry.request_id,
-        "details_json": entry.details_json,
-        "prev_hash": entry.prev_hash,
-        "entry_hash": entry.entry_hash,
-        "created_at": entry.created_at.isoformat(),
-    }
-    with mirror_path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(record, sort_keys=True) + "\n")
 
 
 def seed_database(db: Session) -> None:
@@ -300,40 +278,17 @@ def seed_database(db: Session) -> None:
             )
 
     if not db.scalar(select(AuditLog).where(AuditLog.sequence_no == 1)):
-        now = utc_now()
-        genesis_prev = "0" * 64
-        details = json.dumps({"note": "HospitalShield synthetic seed genesis audit block"}, sort_keys=True)
-        req_id = f"req_{uuid.uuid4().hex[:12]}"
-        entry_hash = compute_audit_entry_hash(
-            sequence_no=1,
-            prev_hash=genesis_prev,
+        write_audit_log(
+            db,
             user_id=user_map["admin_ananya"].id,
             action="system.seed.initialize",
             resource_type="system",
             resource_id="genesis",
             result="success",
             session_id=None,
-            request_id=req_id,
-            details_json=details,
-            created_at_iso=now.isoformat(),
+            request_id=f"req_{uuid.uuid4().hex[:12]}",
+            details={"note": "HospitalShield synthetic seed genesis audit block"},
         )
-        genesis = AuditLog(
-            sequence_no=1,
-            user_id=user_map["admin_ananya"].id,
-            action="system.seed.initialize",
-            resource_type="system",
-            resource_id="genesis",
-            result="success",
-            session_id=None,
-            request_id=req_id,
-            details_json=details,
-            prev_hash=genesis_prev,
-            entry_hash=entry_hash,
-            created_at=now,
-        )
-        db.add(genesis)
-        db.flush()
-        _append_audit_mirror(genesis)
 
     if db.query(LoginAttempt).count() == 0:
         for uname in ("admin_ananya", "dr_vikram", "nurse_priya"):

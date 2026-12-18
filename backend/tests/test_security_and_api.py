@@ -9,10 +9,10 @@ from app.core.security import create_jwt_token, decrypt_text
 from app.models import AuditLog, MedicalDocument, PatientRecord, SecurityEvent, User
 
 
-def _login(client, username: str, password: str, phishing: bool = False):
+def _login(client, username: str, password: str):
     return client.post(
         "/api/v1/auth/login",
-        json={"username": username, "password": password, "simulated_phishing_flag": phishing},
+        json={"username": username, "password": password},
     )
 
 
@@ -71,9 +71,10 @@ def test_authentication_mfa_logout_and_session_expiry(test_env):
 def test_failed_login_lockout_unlock_and_deactivated_account(test_env):
     client, SessionFactory, _settings = test_env
 
-    # Deactivated account probe -> 403 + High alert
+    # Deactivated account probe -> generic 401 + High alert recorded internally
     deact = _login(client, "former_rohan", "Former@Shield2026!")
-    assert deact.status_code == 403
+    assert deact.status_code == 401
+    assert deact.json()["detail"] == "Invalid username or password."
 
     # 5 failed attempts trigger lockout on dr_vikram
     for _ in range(5):

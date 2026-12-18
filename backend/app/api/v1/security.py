@@ -36,6 +36,7 @@ from app.schemas.security import (
     SecurityEventUpdate,
 )
 from app.services.audit_service import verify_audit_chain, write_audit_log
+from app.services.rotation_service import rotate_encryption_keys
 
 router = APIRouter(prefix="/security", tags=["Security Monitoring & Incidents"])
 
@@ -403,3 +404,20 @@ def mark_notification_read(
         is_read=n.is_read,
         created_at=n.created_at,
     )
+
+
+@router.post("/rotate-keys")
+def rotate_keys_endpoint(
+    request: Request,
+    admin: User = Depends(require_roles("admin")),
+    session: UserSession = Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    """Re-encrypt PHI fields, MFA secrets, and vault documents to the active ENCRYPTION_KEY_VERSION."""
+    counts = rotate_encryption_keys(
+        db,
+        actor_user_id=admin.id,
+        request_id=get_request_id(request),
+        session_id=session.token_jti,
+    )
+    return {"status": "rotated", "counts": counts}

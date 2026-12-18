@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.api.deps import get_current_session, get_request_id, require_roles
 from app.core.database import get_db
 from app.core.security import hash_password
-from app.models import Department, Role, SecurityPolicy, User, UserSession
+from app.models import Department, LoginLockout, Role, SecurityPolicy, User, UserSession
 from app.schemas.users import (
     DepartmentOut,
     PolicyOut,
@@ -194,6 +194,10 @@ def unlock_user(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found.")
     target.failed_login_count = 0
     target.locked_until = None
+    for lo in db.scalars(select(LoginLockout).where(LoginLockout.username == target.username)).all():
+        lo.failed_count = 0
+        lo.lockout_level = 0
+        lo.locked_until = None
     write_audit_log(
         db,
         user_id=admin.id,

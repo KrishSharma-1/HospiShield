@@ -3,13 +3,14 @@
 from datetime import datetime
 from typing import List, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class LoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     username: str = Field(..., min_length=2, max_length=64)
     password: str = Field(..., min_length=4, max_length=128)
-    simulated_phishing_flag: bool = False
 
 
 class UserProfileResponse(BaseModel):

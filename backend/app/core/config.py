@@ -1,8 +1,10 @@
 """Application settings loaded from environment variables."""
 
+import ipaddress
+import json
 from functools import lru_cache
 from pathlib import Path
-from typing import List
+from typing import Dict, List
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -34,7 +36,12 @@ class Settings(BaseSettings):
     MFA_CHALLENGE_EXPIRE_MINUTES: int = 5
 
     FILE_ENCRYPTION_SECRET: str = "dev-only-change-me-hospitalshield-aes-gcm-secret"
+    ENCRYPTION_KEY_VERSION: int = 1
+    PREVIOUS_ENCRYPTION_KEYS: str = "{}"
     AUDIT_HMAC_SECRET: str = "dev-only-change-me-hospitalshield-audit-hmac-secret"
+
+    TRUSTED_PROXIES: str = ""
+    REDIS_URL: str = ""
 
     VAULT_STORAGE_DIR: str = "./data/vault"
     BACKUP_STORAGE_DIR: str = "./data/backups"
@@ -46,6 +53,29 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> List[str]:
         return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+
+    @property
+    def trusted_proxy_networks(self) -> List[ipaddress.IPv4Network | ipaddress.IPv6Network]:
+        nets: List[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for entry in self.TRUSTED_PROXIES.split(","):
+            raw = entry.strip()
+            if not raw:
+                continue
+            try:
+                nets.append(ipaddress.ip_network(raw, strict=False))
+            except ValueError:
+                continue
+        return nets
+
+    @property
+    def previous_key_map(self) -> Dict[int, str]:
+        if not self.PREVIOUS_ENCRYPTION_KEYS.strip():
+            return {}
+        try:
+            parsed = json.loads(self.PREVIOUS_ENCRYPTION_KEYS)
+            return {int(k): str(v) for k, v in parsed.items()}
+        except (ValueError, TypeError):
+            return {}
 
     def validate_startup_secrets(self) -> None:
         """Fail fast if running outside development with default or weak dev secrets."""

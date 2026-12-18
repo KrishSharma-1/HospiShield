@@ -1,5 +1,6 @@
 """FastAPI authentication, session validation, RBAC, and ABAC/IDOR dependencies."""
 
+import ipaddress
 from datetime import timezone
 from typing import Callable
 
@@ -9,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
 
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import decode_jwt_token, utc_now
 from app.detection.engine import evaluate_access_violation
@@ -18,13 +20,36 @@ from app.services.audit_service import write_audit_log
 bearer_scheme = HTTPBearer(auto_error=False)
 
 
+def _is_trusted_proxy(ip_str: str) -> bool:
+    try:
+        addr = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+    return any(addr in net for net in get_settings().trusted_proxy_networks)
+
+
 def get_client_ip(request: Request) -> str:
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()[:64]
-    if request.client and request.client.host:
-        return request.client.host[:64]
-    return "127.0.0.1"
+    """Return socket peer IP, honoring X-Forwarded-For only from configured TRUSTED_PROXIES."""
+    peer_ip = request.client.host if (request.client and request.client.host) else "127.0.0.1"
+    if _is_trusted_proxy(peer_ip):
+        forwarded = request.headers.get("x-forwarded-for")
+        if forwarded:
+            candidates = [part.strip() for part in forwarded.split(",") if part.strip()]
+            # Walk right-to-left skipping trusted proxies to find the originating client IP
+            for candidate in reversed(candidates):
+                try:
+                    ipaddress.ip_address(candidate)
+                except ValueError:
+                    continue
+                if not _is_trusted_proxy(candidate):
+                    return candidate[:64]
+            if candidates:
+                try:
+                    ipaddress.ip_address(candidates[0])
+                    return candidates[0][:64]
+                except ValueError:
+                    pass
+    return peer_ip[:64]
 
 
 def get_request_id(request: Request) -> str:

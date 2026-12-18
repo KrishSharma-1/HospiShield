@@ -18,7 +18,6 @@ export function LoginPage() {
 
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [phishingFlag, setPhishingFlag] = useState(false);
   const [mfaChallengeToken, setMfaChallengeToken] = useState<string | null>(null);
   const [otpCode, setOtpCode] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +28,7 @@ export function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      const res = await login(username.trim(), password, phishingFlag);
+      const res = await login(username.trim(), password);
       if (res.mfa_required && res.mfa_challenge_token) {
         setMfaChallengeToken(res.mfa_challenge_token);
       } else if (res.user) {
@@ -155,15 +154,6 @@ export function LoginPage() {
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-white text-sm focus:outline-none focus:border-sky-500"
                 />
               </div>
-              <label className="flex items-center gap-2 text-xs text-slate-400 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  checked={phishingFlag}
-                  onChange={(e) => setPhishingFlag(e.target.checked)}
-                  className="rounded border-slate-700 bg-slate-950 text-sky-500"
-                />
-                <span>Simulate post-phishing credential compromise warning</span>
-              </label>
               <button
                 type="submit"
                 disabled={submitting}

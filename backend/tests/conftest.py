@@ -32,9 +32,15 @@ def test_env(tmp_path, monkeypatch):
 
     @event.listens_for(eng, "connect")
     def _fk_on(dbapi_conn, _rec):
+        dbapi_conn.isolation_level = None
         cur = dbapi_conn.cursor()
         cur.execute("PRAGMA foreign_keys=ON")
+        cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
+
+    @event.listens_for(eng, "begin")
+    def _do_begin(conn):
+        conn.exec_driver_sql("BEGIN")
 
     Base.metadata.create_all(bind=eng)
     TestingSession = sessionmaker(bind=eng, autoflush=False, autocommit=False, future=True)

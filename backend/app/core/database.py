@@ -22,9 +22,15 @@ def create_app_engine(database_url: str | None = None):
     if is_sqlite:
         @event.listens_for(eng, "connect")
         def _set_sqlite_pragma(dbapi_connection, _connection_record):
+            dbapi_connection.isolation_level = None
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
+            cursor.execute("PRAGMA busy_timeout=5000")
             cursor.close()
+
+        @event.listens_for(eng, "begin")
+        def _sqlite_do_begin(conn):
+            conn.exec_driver_sql("BEGIN")
 
     return eng
 

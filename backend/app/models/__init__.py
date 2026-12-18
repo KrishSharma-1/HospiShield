@@ -11,6 +11,7 @@ from app.models.clinical import (
 from app.models.rbac import (
     Department,
     LoginAttempt,
+    LoginLockout,
     Permission,
     Role,
     RolePermission,
@@ -35,6 +36,7 @@ __all__ = [
     "User",
     "UserSession",
     "LoginAttempt",
+    "LoginLockout",
     "Patient",
     "PatientAssignment",
     "PatientRecord",

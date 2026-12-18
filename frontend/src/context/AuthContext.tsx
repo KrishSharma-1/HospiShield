@@ -6,7 +6,7 @@ interface AuthContextValue {
   user: UserProfile | null;
   loading: boolean;
   securityWarning: string | null;
-  login: (username: string, password: string, phishingFlag?: boolean) => Promise<LoginResponse>;
+  login: (username: string, password: string) => Promise<LoginResponse>;
   verifyMfa: (challengeToken: string, code: string) => Promise<LoginResponse>;
   logout: () => Promise<void>;
   refreshUser: () => Promise<void>;
@@ -57,13 +57,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     void refreshUser();
   }, [refreshUser]);
 
-  const login = async (username: string, password: string, phishingFlag = false): Promise<LoginResponse> => {
+  const login = async (username: string, password: string): Promise<LoginResponse> => {
     const res = await apiRequest<LoginResponse>('/auth/login', {
       method: 'POST',
       body: JSON.stringify({
         username,
         password,
-        simulated_phishing_flag: phishingFlag,
       }),
     });
     if (res.security_warning) {

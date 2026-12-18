@@ -3,11 +3,12 @@
 from datetime import datetime
 from typing import List, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.database import Base
 from app.core.security import utc_now
+from app.core.types import EncryptedText
 
 
 class Patient(Base):
@@ -21,8 +22,8 @@ class Patient(Base):
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     dob: Mapped[str] = mapped_column(String(20), nullable=False)
     gender: Mapped[str] = mapped_column(String(24), nullable=False)
-    phone: Mapped[str] = mapped_column(String(32), nullable=False)
-    address: Mapped[str] = mapped_column(String(255), nullable=False)
+    phone: Mapped[str] = mapped_column(EncryptedText(), nullable=False)
+    address: Mapped[str] = mapped_column(EncryptedText(), nullable=False)
     emergency_contact: Mapped[str] = mapped_column(String(120), nullable=False)
     blood_group: Mapped[str] = mapped_column(String(8), default="O+", nullable=False)
     appointment_info: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
@@ -64,9 +65,9 @@ class PatientRecord(Base):
     department_id: Mapped[int] = mapped_column(ForeignKey("departments.id", ondelete="RESTRICT"), nullable=False)
     record_type: Mapped[str] = mapped_column(String(48), nullable=False)
     title: Mapped[str] = mapped_column(String(160), nullable=False)
-    diagnosis: Mapped[str] = mapped_column(Text, nullable=False)
-    prescription: Mapped[str] = mapped_column(Text, nullable=False)
-    treatment_notes: Mapped[str] = mapped_column(Text, nullable=False)
+    diagnosis: Mapped[str] = mapped_column(EncryptedText(), nullable=False)
+    prescription: Mapped[str] = mapped_column(EncryptedText(), nullable=False)
+    treatment_notes: Mapped[str] = mapped_column(EncryptedText(), nullable=False)
     confidentiality_level: Mapped[str] = mapped_column(String(32), default="confidential", nullable=False)
     current_version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -90,7 +91,7 @@ class RecordVersion(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     record_id: Mapped[int] = mapped_column(ForeignKey("patient_records.id", ondelete="CASCADE"), nullable=False, index=True)
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    snapshot_json: Mapped[str] = mapped_column(Text, nullable=False)
+    snapshot_json: Mapped[str] = mapped_column(EncryptedText(), nullable=False)
     modified_by: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     change_reason: Mapped[str] = mapped_column(String(255), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, nullable=False)
