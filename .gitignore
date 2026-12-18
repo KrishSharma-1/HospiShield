@@ -1,0 +1,36 @@
+# Environments & Secrets
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Node / Frontend
+node_modules/
+dist/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Local Runtime Data & Databases
+*.db
+*.sqlite3
+data/
+backend/data/
+
+# Tooling / OS / IDE
+.github/modernize/
+backend/.github/
+.DS_Store
+Thumbs.db
+.vscode/

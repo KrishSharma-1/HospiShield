@@ -1,0 +1,57 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: hospitalshield-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-hospitalshield}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-hospitalshield_dev_pass}
+      POSTGRES_DB: ${POSTGRES_DB:-hospitalshield}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-hospitalshield}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+    container_name: hospitalshield-backend
+    environment:
+      APP_ENV: development
+      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-hospitalshield}:${POSTGRES_PASSWORD:-hospitalshield_dev_pass}@postgres:5432/${POSTGRES_DB:-hospitalshield}
+      JWT_SECRET_KEY: ${JWT_SECRET_KEY:-dev-only-change-me-hospitalshield-jwt-secret-32bytes}
+      FILE_ENCRYPTION_SECRET: ${FILE_ENCRYPTION_SECRET:-dev-only-change-me-hospitalshield-aes-gcm-secret}
+      AUDIT_HMAC_SECRET: ${AUDIT_HMAC_SECRET:-dev-only-change-me-hospitalshield-audit-hmac-secret}
+      CORS_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - backend_vault:/app/data/vault
+      - backend_backups:/app/data/backups
+      - backend_audit:/app/data/audit_mirror
+    command: >
+      sh -c "alembic upgrade head && python -m app.seed && uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  frontend:
+    build:
+      context: ./frontend
+    container_name: hospitalshield-frontend
+    environment:
+      VITE_API_BASE_URL: http://localhost:8000/api/v1
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+
+volumes:
+  pg_data:
+  backend_vault:
+  backend_backups:
+  backend_audit:
