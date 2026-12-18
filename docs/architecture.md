@@ -2,41 +2,47 @@
 
 ## 1. High-Level System Architecture
 
-HospitalShield uses a modular three-tier architecture with defense-in-depth enforcement at the API boundary, service layer, database layer, and isolated file/backup storage.
+HospitalShield uses a modular three-tier architecture with defense-in-depth enforcement across the proxy/API boundary, service layer, database layer, and logically isolated file/backup storage.
 
 ```mermaid
 flowchart LR
     subgraph Client["Frontend (React + TypeScript + Vite + Tailwind + Recharts)"]
-        UI["16 Role-Scoped Pages & Simulation Lab"]
+        UI["Role-Scoped Dashboards, Patient Records, Triage, Simulation Lab, Guided Demo"]
+        APIClient["OpenAPI-Typed Fetch Client (openapi-typescript)"]
     end
 
-    subgraph API["Backend (FastAPI + Pydantic v2)"]
-        Auth["Auth & Session Guard (Argon2id, JWT, TOTP MFA, Rate Limiter)"]
-        RBAC["RBAC + Department + Patient Assignment Guard"]
-        Core["Patient, Record Versioning & Encrypted Vault Services"]
-        Detect["Explainable Threat Detection & Risk Scoring Engine"]
-        Audit["Tamper-Evident Audit Logger (SHA-256 Hash Chain)"]
-        Backup["Isolated Backup & Safe Restore Service"]
+    subgraph API["Backend (FastAPI + Pydantic v2 + SQLAlchemy 2.0)"]
+        Proxy["Trusted-Proxy IP Guard & Pluggable Rate Limiter (Redis / In-Memory)"]
+        Auth["Auth & Session Guard (Argon2id, JWT, QR TOTP MFA, Self-Service Reset)"]
+        RBAC["RBAC + Department + Assignment + Break-Glass Guard"]
+        Core["Patient, Record Versioning, Field AES-256-GCM (HKDF) & Vault Services"]
+        Detect["Behavioural Baseline & Weighted Threat Detection Engine + Correlation"]
+        Audit["Race-Safe Tamper-Evident Audit Logger (SHA-256 Hash Chain)"]
+        Notify["In-App + Optional SMTP & Slack/Teams Webhook Dispatcher"]
+        Backup["Isolated Backup, Verification & Non-Destructive Restore Service"]
     end
 
     subgraph Storage["Data & Isolated Storage"]
         DB[("PostgreSQL 16 / Local SQLite Dev DB")]
         Vault["Encrypted Medical Document Vault"]
-        AuditMirror["Append-Only External Audit Log Mirror"]
-        BackupStore["Logically Isolated Backup Store"]
+        AuditMirror["Commit-Coupled Append-Only JSONL Audit Mirror"]
+        BackupStore["Logically Isolated Encrypted Backup Store"]
     end
 
-    UI -->|"HTTPS / JSON + Bearer JWT"| Auth
+    APIClient -->|"HTTPS / JSON + Bearer JWT"| Proxy
+    UI --> APIClient
+    Proxy --> Auth
     Auth --> RBAC
     RBAC --> Core
     RBAC --> Detect
     Core --> Detect
     Core --> Audit
+    Detect --> Notify
     Detect --> Audit
     Core --> DB
     Detect --> DB
     Audit --> DB
-    Audit --> AuditMirror
+    Audit -.->|"After Successful Commit"| AuditMirror
     Core --> Vault
     Backup --> DB
     Backup --> Vault
@@ -56,17 +62,17 @@ flowchart TB
     SecOfficer(["Security Officer"])
 
     subgraph HospitalShield["HospitalShield Platform"]
-        UC1["Authenticate with Password + Optional MFA"]
-        UC2["Manage Staff, Roles, Departments & Security Policies"]
-        UC3["Register Patients & Update Demographics"]
-        UC4["View Assigned Patients & Update Clinical Records / Prescriptions"]
-        UC5["View Assigned Patients & Record Treatment Observations"]
-        UC6["Upload & Download Encrypted Medical Documents"]
-        UC7["Monitor Security Dashboard, Alerts & Threat Trends"]
-        UC8["Investigate & Resolve Security Incidents"]
-        UC9["Inspect & Verify Tamper-Evident Audit Chain"]
-        UC10["Create, Verify & Restore Isolated Backups"]
-        UC11["Run Controlled Threat Simulations"]
+        UC1["Authenticate (Password + Optional QR TOTP MFA + Session Revocation + Self-Service Reset)"]
+        UC2["Manage Staff, Roles, Roster Exceptions, Key Rotation & Security Policies"]
+        UC3["Register Patients & Update Encrypted Demographics"]
+        UC4["View Assigned Patients, Clinical Records, Prescriptions & Break-Glass Access"]
+        UC5["View Assigned Patients & Update Permitted Treatment Notes"]
+        UC6["Upload & Download Encrypted Medical Documents (Entropy + Burst Checked)"]
+        UC7["Monitor Security Dashboard, Top Risky Users, Trends & System Health"]
+        UC8["Triage Events (Assign, Notes, FP Auto-Tuning) & Resolve Correlated Incidents"]
+        UC9["Inspect & Verify SHA-256 Audit Chain + Review Break-Glass Sessions"]
+        UC10["Create, Verify & Safely Restore Isolated Backups"]
+        UC11["Run Controlled HTTP Threat Simulations"]
     end
 
     Admin --> UC1
@@ -105,9 +111,14 @@ erDiagram
     ROLES ||--o{ ROLE_PERMISSIONS : grants
     PERMISSIONS ||--o{ ROLE_PERMISSIONS : included_in
     USERS ||--o{ USER_SESSIONS : opens
+    USERS ||--o{ PASSWORD_RESET_TOKENS : requests
+    USERS ||--o| USER_BASELINES : profiled_by
+    USERS ||--o{ ROSTER_EXCEPTIONS : scheduled_for
+    USERS ||--o{ BREAK_GLASS_SESSIONS : activates
     USERS ||--o{ LOGIN_ATTEMPTS : attempts
     USERS ||--o{ PATIENT_ASSIGNMENTS : assigned_staff
     PATIENTS ||--o{ PATIENT_ASSIGNMENTS : has_staff
+    PATIENTS ||--o{ BREAK_GLASS_SESSIONS : accessed_under
     DEPARTMENTS ||--o{ PATIENTS : belongs_to
     PATIENTS ||--o{ PATIENT_RECORDS : owns
     PATIENT_RECORDS ||--o{ RECORD_VERSIONS : tracks
@@ -124,22 +135,24 @@ erDiagram
     USERS ||--o{ SECURITY_POLICIES : configures
 ```
 
+*(Plus `login_lockouts` keyed by `(username, ip_address)` for exponential-backoff brute-force isolation without blocking legitimate staff on other hosts.)*
+
 ---
 
 ## 4. Data-Flow Diagram (Level 1)
 
 ```mermaid
 flowchart TD
-    Staff["Authenticated Staff / Attacker Simulation"] -->|"1. Request + JWT"| Gateway["FastAPI Auth & Policy Middleware"]
-    Gateway -->|"2. Record Login / Auth Outcome"| LoginTbl[("login_attempts / user_sessions")]
-    Gateway -->|"3. Enforce Role + Dept + Assignment"| Service["Domain Services (Records / Docs / Backups)"]
-    Service -->|"4. Parameterized Read/Write"| CoreDB[("patients / patient_records / record_versions")]
+    Staff["Authenticated Staff / HTTP Client"] -->|"1. Request + JWT"| Gateway["Trusted-Proxy & Rate-Limit + FastAPI Auth Guard"]
+    Gateway -->|"2. Check/Record Lockout & Login Outcome"| LoginTbl[("login_attempts / login_lockouts / user_sessions")]
+    Gateway -->|"3. Enforce Role + Dept + Assignment / Break-Glass"| Service["Domain Services (Patients / Records / Docs / Backups)"]
+    Service -->|"4. Parameterized Read/Write + HKDF AES-GCM Fields"| CoreDB[("patients / patient_records / record_versions")]
     Service -->|"5. Encrypt / Decrypt AES-GCM"| DocVault[("Encrypted Document Vault")]
-    Service -->|"6. Emit Telemetry Event"| Detector["Rule-Based Threat Detection Engine"]
-    Gateway -->|"6b. Emit Denied / Auth Failure Event"| Detector
-    Detector -->|"7. Store Risk-Scored Event"| SecDB[("security_events / notifications")]
-    Service -->|"8. Append Hash-Chained Record"| AuditSvc["Audit Chain Service"]
-    Gateway -->|"8b. Append Auth/Denied Record"| AuditSvc
-    AuditSvc -->|"9. Write Chained Entry"| AuditDB[("audit_logs + append-only mirror")]
-    AdminSO["Admin / Security Officer"] -->|"10. Triage, Verify Chain, Restore Backup"| Service
+    Service -->|"6. Update Baselines & Score Risk Factors"| Detector["Weighted Behavioural & Correlation Engine"]
+    Gateway -->|"6b. Emit Auth / Lockout / Violation Telemetry"| Detector
+    Detector -->|"7. Deduplicate, Correlate & Dispatch Alerts"| SecDB[("security_events / security_incidents / notifications")]
+    Service -->|"8. Acquire Sequence Lock & Append Hash Entry"| AuditSvc["Race-Safe Audit Chain Service"]
+    Gateway -->|"8b. Append Auth/Denied Entry"| AuditSvc
+    AuditSvc -->|"9. DB Commit + Post-Commit Mirror Flush"| AuditDB[("audit_logs + JSONL mirror")]
+    AdminSO["Admin / Security Officer"] -->|"10. Triage, Tune Policies, Verify Chain, Restore Backup"| Service
 ```
