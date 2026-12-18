@@ -1,8 +1,10 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { LockOpen, Plus, UserCheck, UserX } from 'lucide-react';
 import { apiRequest, ApiError } from '../api/client';
 import { Layout } from '../components/Layout';
+import { TableControls } from '../components/TableControls';
 import type { DepartmentOut, RoleOut, UserOut } from '../types/api';
+import { exportToCsv, exportToPrintablePdf } from '../utils/export';
 
 export function UserManagementPage() {
   const [users, setUsers] = useState<UserOut[]>([]);
@@ -16,6 +18,9 @@ export function UserManagementPage() {
   const [password, setPassword] = useState('');
   const [roleName, setRoleName] = useState('doctor');
   const [deptCode, setDeptCode] = useState('CARD');
+  const [search, setSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,13 +94,31 @@ export function UserManagementPage() {
     }
   };
 
+  const filteredUsers = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return users.filter(
+      (u) => !q || u.username.toLowerCase().includes(q) || u.full_name.toLowerCase().includes(q) || u.role.toLowerCase().includes(q)
+    );
+  }, [users, search]);
+
+  const pagedUsers = filteredUsers.slice((page - 1) * pageSize, page * pageSize);
+
+  const exportRows = () =>
+    filteredUsers.map((u) => [u.username, u.full_name, u.role, u.department_name, u.is_active ? 'Active' : 'Deactivated', u.mfa_enabled ? 'Enabled' : 'Optional']);
+
   return (
     <Layout title="User Accounts, Roles & Access Governance">
       <div className="space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="text-xs text-slate-400">
-            Permissions are enforced server-side on every endpoint via FastAPI dependencies.
-          </div>
+        <div className="flex flex-wrap gap-2 items-center justify-between">
+          <input
+            value={search}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
+            placeholder="Search staff username, name, role..."
+            className="px-3 py-1.5 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+          />
           <button
             onClick={() => setShowCreate((v) => !v)}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-sky-600 hover:bg-sky-500 text-white text-xs font-semibold"
@@ -104,6 +127,15 @@ export function UserManagementPage() {
             Add Staff Account
           </button>
         </div>
+
+        <TableControls
+          totalItems={filteredUsers.length}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          onExportCsv={() => exportToCsv('hospitalshield-staff.csv', ['Username', 'Name', 'Role', 'Department', 'Status', 'MFA'], exportRows())}
+          onExportPdf={() => exportToPrintablePdf('Staff & Roles Governance', ['Username', 'Name', 'Role', 'Department', 'Status', 'MFA'], exportRows())}
+        />
 
         {error && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-sm">{error}</div>}
         {message && <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-200 text-sm">{message}</div>}
@@ -145,7 +177,7 @@ export function UserManagementPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
-              {users.map((u) => {
+              {pagedUsers.map((u) => {
                 const isLocked = Boolean(u.locked_until && new Date(u.locked_until) > new Date());
                 return (
                   <tr key={u.id}>

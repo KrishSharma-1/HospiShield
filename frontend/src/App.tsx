@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, getDefaultRouteForRole, useAuth } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { AuditLogsPage } from './pages/AuditLogsPage';
 import { BackupRecoveryPage } from './pages/BackupRecoveryPage';
 import { IncidentInvestigationPage } from './pages/IncidentInvestigationPage';
@@ -48,8 +49,9 @@ function HomeRedirect() {
 
 export default function App() {
   return (
-    <AuthProvider>
-      <BrowserRouter>
+    <ThemeProvider>
+      <AuthProvider>
+        <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/" element={<HomeRedirect />} />
@@ -180,6 +182,7 @@ export default function App() {
           <Route path="*" element={<HomeRedirect />} />
         </Routes>
       </BrowserRouter>
-    </AuthProvider>
+      </AuthProvider>
+    </ThemeProvider>
   );
 }

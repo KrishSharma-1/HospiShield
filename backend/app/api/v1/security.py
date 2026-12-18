@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_current_session, get_request_id, require_roles
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import utc_now
 from app.models import (
@@ -21,6 +22,7 @@ from app.models import (
     PatientRecord,
     SecurityEvent,
     SecurityIncident,
+    SecurityPolicy,
     User,
     UserSession,
 )
@@ -32,8 +34,10 @@ from app.schemas.security import (
     IncidentUpdate,
     NotificationOut,
     RiskBreakdownItem,
+    RiskyUserOut,
     SecurityEventOut,
     SecurityEventUpdate,
+    SystemHealthOut,
 )
 from app.services.audit_service import verify_audit_chain, write_audit_log
 from app.services.rotation_service import rotate_encryption_keys
@@ -41,7 +45,13 @@ from app.services.rotation_service import rotate_encryption_keys
 router = APIRouter(prefix="/security", tags=["Security Monitoring & Incidents"])
 
 
-def _to_event_out(ev: SecurityEvent, username_map: dict[int, str]) -> SecurityEventOut:
+def _to_event_out(
+    ev: SecurityEvent,
+    username_map: dict[int, str],
+    fullname_map: Optional[dict[int, str]] = None,
+    tuning_applied: Optional[str] = None,
+) -> SecurityEventOut:
+    fmap = fullname_map or username_map
     return SecurityEventOut(
         id=ev.id,
         event_uid=ev.event_uid,
@@ -54,6 +64,10 @@ def _to_event_out(ev: SecurityEvent, username_map: dict[int, str]) -> SecurityEv
         username=username_map.get(ev.user_id) if ev.user_id else None,
         source_ip=ev.source_ip,
         status=ev.status,
+        assigned_analyst_id=ev.assigned_analyst_id,
+        assigned_analyst_name=fmap.get(ev.assigned_analyst_id) if ev.assigned_analyst_id else None,
+        triage_notes=ev.triage_notes,
+        tuning_applied=tuning_applied,
         is_simulated=ev.is_simulated,
         metadata_json=ev.metadata_json,
         risk_factors_json=ev.risk_factors_json,
@@ -167,9 +181,42 @@ def get_security_dashboard(
         cnt = db.scalar(select(func.count(SecurityEvent.id)).where(SecurityEvent.risk_level == level)) or 0
         risk_breakdown.append(RiskBreakdownItem(risk_level=level, count=cnt))
 
-    users = db.scalars(select(User)).all()
+    users = db.scalars(select(User).options(joinedload(User.role))).all()
     uname_map = {u.id: u.username for u in users}
     fullname_map = {u.id: u.full_name for u in users}
+    user_obj_map = {u.id: u for u in users}
+
+    # Compute top risky users (excluding events marked false_positive)
+    risk_agg: dict[int, tuple[int, int]] = {}
+    for ev in db.scalars(
+        select(SecurityEvent).where(
+            SecurityEvent.user_id.is_not(None),
+            SecurityEvent.status != "false_positive",
+        )
+    ).all():
+        if ev.user_id is None:
+            continue
+        cnt, tot = risk_agg.get(ev.user_id, (0, 0))
+        risk_agg[ev.user_id] = (cnt + 1, tot + ev.risk_score)
+    top_risky = [
+        RiskyUserOut(
+            user_id=uid,
+            username=user_obj_map[uid].username,
+            full_name=user_obj_map[uid].full_name,
+            role=user_obj_map[uid].role.name,
+            event_count=cnt,
+            total_risk_score=tot,
+        )
+        for uid, (cnt, tot) in sorted(risk_agg.items(), key=lambda x: x[1][1], reverse=True)[:5]
+        if uid in user_obj_map
+    ]
+
+    sys_health = SystemHealthOut(
+        database="ok",
+        rate_limiter="redis" if get_settings().REDIS_URL.strip() else "in_memory",
+        audit_chain="valid" if chain_report["valid"] else "tampered",
+        backup_status=latest_backup.verification_status if latest_backup else "none",
+    )
 
     recent_inc_rows = db.scalars(
         select(SecurityIncident)
@@ -196,8 +243,10 @@ def get_security_dashboard(
         audit_chain_valid=chain_report["valid"],
         trends=trends,
         risk_breakdown=risk_breakdown,
+        top_risky_users=top_risky,
+        system_health=sys_health,
         recent_incidents=[_to_incident_out(i, fullname_map) for i in recent_inc_rows],
-        recent_events=[_to_event_out(e, uname_map) for e in recent_ev_rows],
+        recent_events=[_to_event_out(e, uname_map, fullname_map) for e in recent_ev_rows],
     )
 
 
@@ -217,8 +266,54 @@ def list_security_events(
     if category:
         stmt = stmt.where(SecurityEvent.category == category)
     rows = db.scalars(stmt.order_by(SecurityEvent.detected_at.desc()).limit(200)).all()
-    uname_map = {u.id: u.username for u in db.scalars(select(User)).all()}
-    return [_to_event_out(e, uname_map) for e in rows]
+    users = db.scalars(select(User)).all()
+    uname_map = {u.id: u.username for u in users}
+    fullname_map = {u.id: u.full_name for u in users}
+    return [_to_event_out(e, uname_map, fullname_map) for e in rows]
+
+
+def _tune_policy_from_false_positive(
+    db: Session,
+    ev: SecurityEvent,
+    actor_user_id: int,
+    request_id: str,
+    session_id: Optional[str],
+) -> Optional[str]:
+    """Conservatively adjust rule thresholds/weights when an alert is confirmed false positive."""
+    tuning_rules = {
+        "bulk_data_download": ("bulk_download_threshold", 1, 20),
+        "mass_record_viewing": ("mass_record_view_threshold", 1, 30),
+        "unfamiliar_login_context": ("weight_new_ip", -2, 5),
+        "off_hours_record_access": ("weight_off_hours", -2, 5),
+    }
+    spec = tuning_rules.get(ev.category)
+    if not spec:
+        return None
+    policy_key, delta, bound = spec
+    policy = db.scalar(select(SecurityPolicy).where(SecurityPolicy.key == policy_key))
+    if not policy:
+        return None
+    try:
+        current = int(policy.value)
+    except ValueError:
+        return None
+    new_val = min(bound, current + delta) if delta > 0 else max(bound, current + delta)
+    if new_val == current:
+        return None
+    policy.value = str(new_val)
+    policy.updated_by = actor_user_id
+    write_audit_log(
+        db,
+        user_id=actor_user_id,
+        action="policy.auto_tune_from_false_positive",
+        resource_type="security_policy",
+        resource_id=policy_key,
+        result="success",
+        session_id=session_id,
+        request_id=request_id,
+        details={"event_uid": ev.event_uid, "old": current, "new": new_val},
+    )
+    return f"Adjusted {policy_key}: {current} -> {new_val}"
 
 
 @router.patch("/events/{event_id}", response_model=SecurityEventOut)
@@ -233,7 +328,18 @@ def update_security_event(
     ev = db.get(SecurityEvent, event_id)
     if not ev:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Security event not found.")
-    ev.status = payload.status
+    req_id = get_request_id(request)
+    tuning_note: Optional[str] = None
+
+    if payload.status is not None:
+        ev.status = payload.status
+        if payload.status == "false_positive":
+            tuning_note = _tune_policy_from_false_positive(db, ev, user.id, req_id, session.token_jti)
+    if payload.assigned_analyst_id is not None:
+        ev.assigned_analyst_id = payload.assigned_analyst_id
+    if payload.triage_notes is not None:
+        ev.triage_notes = payload.triage_notes
+
     write_audit_log(
         db,
         user_id=user.id,
@@ -242,12 +348,14 @@ def update_security_event(
         resource_id=ev.event_uid,
         result="success",
         session_id=session.token_jti,
-        request_id=get_request_id(request),
-        details={"status": payload.status},
+        request_id=req_id,
+        details={"status": ev.status, "assigned_analyst_id": ev.assigned_analyst_id, "tuning": tuning_note},
     )
     db.commit()
-    uname_map = {u.id: u.username for u in db.scalars(select(User)).all()}
-    return _to_event_out(ev, uname_map)
+    users = db.scalars(select(User)).all()
+    uname_map = {u.id: u.username for u in users}
+    fullname_map = {u.id: u.full_name for u in users}
+    return _to_event_out(ev, uname_map, fullname_map, tuning_applied=tuning_note)
 
 
 @router.get("/incidents", response_model=List[IncidentOut])

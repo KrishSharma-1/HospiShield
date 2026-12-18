@@ -30,16 +30,20 @@ function StatCard({ label, value, sub, icon }: { label: string; value: string | 
 
 export function AdminDashboardPage() {
   const [data, setData] = useState<DashboardResponse | null>(null);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    setLoading(true);
     apiRequest<DashboardResponse>('/security/dashboard')
       .then(setData)
-      .catch((e) => setError(e.message));
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
   }, []);
 
   return (
     <Layout title="Administrator Security & Operations Dashboard">
+      {loading && <p className="text-sm text-slate-400 mb-4">Loading administrator telemetry...</p>}
       {error && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-sm mb-4">{error}</div>}
       {data && (
         <div className="space-y-6">
@@ -53,6 +57,60 @@ export function AdminDashboardPage() {
               sub={`Latest backup: ${data.latest_backup_status}`}
               icon={<DatabaseBackup className="w-4 h-4 text-amber-400" />}
             />
+          </div>
+
+          <div className="grid lg:grid-cols-2 gap-6">
+            <div className="rounded-xl bg-slate-900 border border-slate-800 p-5">
+              <div className="flex items-center justify-between mb-3">
+                <h2 className="text-sm font-semibold text-white">Top Risky Users</h2>
+                <Link to="/security/monitoring" className="text-xs text-sky-400 hover:underline">Security Monitoring</Link>
+              </div>
+              <div className="space-y-2">
+                {(!data.top_risky_users || data.top_risky_users.length === 0) && (
+                  <p className="text-xs text-slate-400">No elevated user risk scores recorded.</p>
+                )}
+                {data.top_risky_users?.map((u) => (
+                  <div key={u.user_id} className="p-2.5 rounded-lg bg-slate-950 border border-slate-800 flex items-center justify-between text-xs">
+                    <div>
+                      <span className="font-medium text-white">{u.username}</span>{' '}
+                      <span className="text-slate-400">({u.role})</span>
+                    </div>
+                    <div className="text-amber-300 font-semibold">
+                      Score {u.total_risk_score} • {u.event_count} events
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {data.system_health && (
+              <div className="rounded-xl bg-slate-900 border border-slate-800 p-5">
+                <div className="flex items-center justify-between mb-3">
+                  <h2 className="text-sm font-semibold text-white">System Health &amp; Controls Status</h2>
+                  <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${data.audit_chain_valid ? 'bg-emerald-500/20 text-emerald-300' : 'bg-rose-500/20 text-rose-300'}`}>
+                    Audit Chain: {data.system_health.audit_chain}
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 gap-3 text-xs">
+                  <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                    <div className="text-slate-400">Database</div>
+                    <div className="text-white font-medium mt-0.5">{data.system_health.database}</div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                    <div className="text-slate-400">Rate Limiter</div>
+                    <div className="text-white font-medium mt-0.5">{data.system_health.rate_limiter}</div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                    <div className="text-slate-400">Audit Chain</div>
+                    <div className="text-white font-medium mt-0.5">{data.system_health.audit_chain}</div>
+                  </div>
+                  <div className="p-2.5 rounded-lg bg-slate-950 border border-slate-800">
+                    <div className="text-slate-400">Latest Backup</div>
+                    <div className="text-white font-medium mt-0.5">{data.system_health.backup_status}</div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid lg:grid-cols-2 gap-6">

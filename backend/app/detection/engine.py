@@ -38,6 +38,7 @@ from app.models import (
     User,
     UserSession,
 )
+from app.services.notification_service import dispatch_external_alert
 
 ALLOWED_EXTENSIONS = {".pdf", ".txt", ".png", ".jpg", ".jpeg", ".csv", ".json"}
 SUSPICIOUS_RANSOM_EXTENSIONS = {".locked", ".enc", ".encrypted", ".crypted", ".ransom", ".locky"}
@@ -344,6 +345,13 @@ def emit_security_event(
                     event_id=ev.id,
                 )
             )
+
+    if risk_level in ("High", "Critical"):
+        dispatch_external_alert(
+            title=f"[{risk_level}] {category.replace('_', ' ').title()}",
+            severity=risk_level,
+            message=detection_reason,
+        )
 
     if auto_incident_on_critical:
         _correlate_into_incident(db, ev, now)

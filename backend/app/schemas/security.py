@@ -18,6 +18,10 @@ class SecurityEventOut(BaseModel):
     username: Optional[str]
     source_ip: str
     status: str
+    assigned_analyst_id: Optional[int] = None
+    assigned_analyst_name: Optional[str] = None
+    triage_notes: str = ""
+    tuning_applied: Optional[str] = None
     is_simulated: bool
     metadata_json: str
     risk_factors_json: str = "[]"
@@ -28,7 +32,11 @@ class SecurityEventOut(BaseModel):
 
 
 class SecurityEventUpdate(BaseModel):
-    status: str = Field(..., pattern=r"^(open|acknowledged|investigating|resolved|false_positive)$")
+    status: Optional[str] = Field(
+        default=None, pattern=r"^(open|acknowledged|investigating|resolved|false_positive)$"
+    )
+    assigned_analyst_id: Optional[int] = None
+    triage_notes: Optional[str] = Field(default=None, max_length=2000)
 
 
 class IncidentCreate(BaseModel):
@@ -114,6 +122,22 @@ class RiskBreakdownItem(BaseModel):
     count: int
 
 
+class RiskyUserOut(BaseModel):
+    user_id: int
+    username: str
+    full_name: str
+    role: str
+    event_count: int
+    total_risk_score: int
+
+
+class SystemHealthOut(BaseModel):
+    database: str
+    rate_limiter: str
+    audit_chain: str
+    backup_status: str
+
+
 class DashboardResponse(BaseModel):
     total_users: int
     active_users: int
@@ -131,6 +155,8 @@ class DashboardResponse(BaseModel):
     audit_chain_valid: bool
     trends: List[DashboardTrendPoint]
     risk_breakdown: List[RiskBreakdownItem]
+    top_risky_users: List[RiskyUserOut] = Field(default_factory=list)
+    system_health: Optional[SystemHealthOut] = None
     recent_incidents: List[IncidentOut]
     recent_events: List[SecurityEventOut]
 

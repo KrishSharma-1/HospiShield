@@ -52,3 +52,31 @@ class MfaSetupResponse(BaseModel):
 
 class MfaEnableRequest(BaseModel):
     code: str = Field(..., min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class PasswordResetRequest(BaseModel):
+    username_or_email: str = Field(..., min_length=2, max_length=160)
+
+
+class PasswordResetRequestResponse(BaseModel):
+    message: str
+    dev_reset_token: Optional[str] = None
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(..., min_length=16, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=4, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class SessionOut(BaseModel):
+    id: int
+    ip_address: str
+    user_agent: str
+    created_at: datetime
+    expires_at: datetime
+    is_current: bool

@@ -4,6 +4,7 @@ import {
   Activity,
   AlertTriangle,
   Bell,
+  Compass,
   DatabaseBackup,
   FileLock2,
   FileText,
@@ -11,16 +12,20 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Moon,
   Settings,
   Shield,
   ShieldAlert,
+  Sun,
   UserCog,
   Users,
   X,
 } from 'lucide-react';
 import { apiRequest } from '../api/client';
 import { getDefaultRouteForRole, useAuth } from '../context/AuthContext';
+import { useTheme } from '../context/ThemeContext';
 import type { NotificationOut, UserRole } from '../types/api';
+import { GuidedDemoDrawer } from './GuidedDemoDrawer';
 
 interface NavItem {
   to: string;
@@ -48,9 +53,11 @@ const NAV_ITEMS: NavItem[] = [
 
 export function Layout({ title, children }: { title: string; children: ReactNode }) {
   const { user, logout, securityWarning, clearWarning } = useAuth();
+  const { theme, toggleTheme } = useTheme();
   const navigate = useNavigate();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [demoOpen, setDemoOpen] = useState(false);
   const [notifications, setNotifications] = useState<NotificationOut[]>([]);
 
   const isSecurityRole = user?.role === 'admin' || user?.role === 'security_officer';
@@ -165,8 +172,24 @@ export function Layout({ title, children }: { title: string; children: ReactNode
             <h1 className="text-lg font-semibold text-white truncate">{title}</h1>
           </div>
 
-          <div className="flex items-center gap-3">
-            <span className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+          <div className="flex items-center gap-2 sm:gap-3">
+            <button
+              type="button"
+              onClick={() => setDemoOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-sky-500/15 hover:bg-sky-500/25 border border-sky-500/30 text-sky-300 text-xs font-medium"
+            >
+              <Compass className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Guided Demo</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label="Toggle dark or light theme"
+              className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+            >
+              {theme === 'dark' ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+            </button>
+            <span className="hidden md:inline-flex items-center px-2.5 py-1 rounded-full text-xs bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
               Synthetic Prototype Mode
             </span>
             {isSecurityRole && (
@@ -237,7 +260,10 @@ export function Layout({ title, children }: { title: string; children: ReactNode
           </div>
         )}
 
-        <main className="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">{children}</main>
+        <main className="flex-1 p-4 lg:p-6 max-w-7xl w-full mx-auto">
+          {demoOpen && <GuidedDemoDrawer role={user.role} onClose={() => setDemoOpen(false)} />}
+          {children}
+        </main>
       </div>
     </div>
   );

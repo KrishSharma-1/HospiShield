@@ -64,6 +64,8 @@ class SecurityEvent(Base):
     user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
     source_ip: Mapped[str] = mapped_column(String(64), default="127.0.0.1", nullable=False)
     status: Mapped[str] = mapped_column(String(24), default="open", nullable=False)
+    assigned_analyst_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    triage_notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
     is_simulated: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     metadata_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     risk_factors_json: Mapped[str] = mapped_column(Text, default="[]", nullable=False)

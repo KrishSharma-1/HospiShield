@@ -1,16 +1,21 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Plus, Search } from 'lucide-react';
 import { apiRequest, ApiError } from '../api/client';
 import { Layout } from '../components/Layout';
+import { TableControls } from '../components/TableControls';
 import { useAuth } from '../context/AuthContext';
 import type { DepartmentOut, PatientOut } from '../types/api';
+import { exportToCsv, exportToPrintablePdf } from '../utils/export';
 
 export function PatientDirectoryPage() {
   const { user } = useAuth();
   const [patients, setPatients] = useState<PatientOut[]>([]);
   const [departments, setDepartments] = useState<DepartmentOut[]>([]);
   const [search, setSearch] = useState('');
+  const [sortBy, setSortBy] = useState('mrn');
+  const [page, setPage] = useState(1);
+  const pageSize = 10;
   const [showCreate, setShowCreate] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -68,6 +73,18 @@ export function PatientDirectoryPage() {
     }
   };
 
+  const sortedPatients = useMemo(() => {
+    const list = [...patients];
+    if (sortBy === 'name') list.sort((a, b) => a.full_name.localeCompare(b.full_name));
+    else list.sort((a, b) => a.mrn.localeCompare(b.mrn));
+    return list;
+  }, [patients, sortBy]);
+
+  const pagedPatients = sortedPatients.slice((page - 1) * pageSize, page * pageSize);
+
+  const exportRows = () =>
+    sortedPatients.map((p) => [p.mrn, p.full_name, p.department_name, p.dob, p.gender, p.appointment_info || '—']);
+
   return (
     <Layout title="Synthetic Patient Directory">
       <div className="space-y-4">
@@ -106,6 +123,25 @@ export function PatientDirectoryPage() {
         </div>
 
         {error && <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-200 text-sm">{error}</div>}
+
+        <TableControls
+          totalItems={sortedPatients.length}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          sortOptions={[
+            { value: 'mrn', label: 'MRN' },
+            { value: 'name', label: 'Patient Name' },
+          ]}
+          sortValue={sortBy}
+          onSortChange={setSortBy}
+          onExportCsv={() =>
+            exportToCsv('hospitalshield-patients.csv', ['MRN', 'Name', 'Department', 'DOB', 'Gender', 'Appointment'], exportRows())
+          }
+          onExportPdf={() =>
+            exportToPrintablePdf('Synthetic Patient Directory', ['MRN', 'Name', 'Department', 'DOB', 'Gender', 'Appointment'], exportRows())
+          }
+        />
 
         {showCreate && canRegister && (
           <form onSubmit={handleRegister} className="rounded-xl bg-slate-900 border border-slate-800 p-5 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -167,7 +203,7 @@ export function PatientDirectoryPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
-              {patients.map((p) => (
+              {pagedPatients.map((p) => (
                 <tr key={p.id} className="hover:bg-slate-800/40">
                   <td className="px-4 py-3 font-mono text-xs text-sky-300">{p.mrn}</td>
                   <td className="px-4 py-3 font-medium text-white">{p.full_name}</td>

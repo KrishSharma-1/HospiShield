@@ -44,6 +44,13 @@ class Settings(BaseSettings):
     REDIS_URL: str = ""
     HOSPITAL_TIMEZONE: str = "Asia/Kolkata"
 
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    ALERT_EMAIL_TO: str = ""
+    ALERT_WEBHOOK_URL: str = ""
+
     VAULT_STORAGE_DIR: str = "./data/vault"
     BACKUP_STORAGE_DIR: str = "./data/backups"
     AUDIT_MIRROR_PATH: str = "./data/audit_mirror/audit_chain.jsonl"

@@ -1,38 +1,48 @@
 """Module 1: Secure Authentication, MFA, Pluggable Rate Limiting, Per-(Username, IP) Lockout & Sessions."""
 
+import secrets
 from datetime import timedelta, timezone
-from typing import Optional
+from typing import List, Optional
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session, joinedload
 
 from app.api.deps import get_client_ip, get_current_session, get_current_user, get_request_id
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limiter import get_rate_limiter, reset_rate_limiter_cache
 from app.core.security import (
+    compute_sha256,
     create_jwt_token,
     decode_jwt_token,
     decrypt_text,
     encrypt_text,
     generate_totp_secret,
     get_totp_uri,
+    hash_password,
     utc_now,
     verify_password,
     verify_totp_code,
 )
 from app.detection.engine import evaluate_login_security, evaluate_mfa_failure, get_int_policy, get_policy_map
-from app.models import LoginAttempt, LoginLockout, Role, User, UserSession
+from app.models import LoginAttempt, LoginLockout, PasswordResetToken, Role, User, UserSession
 from app.schemas.auth import (
+    ChangePasswordRequest,
     LoginRequest,
     LoginResponse,
     MfaEnableRequest,
     MfaSetupResponse,
     MfaVerifyRequest,
+    PasswordResetConfirm,
+    PasswordResetRequest,
+    PasswordResetRequestResponse,
+    SessionOut,
     UserProfileResponse,
 )
 from app.services.audit_service import write_audit_log
+from app.services.notification_service import dispatch_external_alert
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
 
@@ -396,3 +406,181 @@ def logout(
 @router.get("/me", response_model=UserProfileResponse)
 def get_me(current_user: User = Depends(get_current_user)):
     return _build_user_profile(current_user)
+
+
+@router.get("/sessions", response_model=List[SessionOut])
+def list_my_sessions(
+    current_session: UserSession = Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    now = utc_now()
+    rows = db.scalars(
+        select(UserSession)
+        .where(UserSession.user_id == current_session.user_id, UserSession.revoked_at.is_(None))
+        .order_by(UserSession.created_at.desc())
+    ).all()
+    active_rows = []
+    for s in rows:
+        exp = s.expires_at.replace(tzinfo=timezone.utc) if s.expires_at.tzinfo is None else s.expires_at
+        if exp > now:
+            active_rows.append(
+                SessionOut(
+                    id=s.id,
+                    ip_address=s.ip_address,
+                    user_agent=s.user_agent,
+                    created_at=s.created_at,
+                    expires_at=s.expires_at,
+                    is_current=(s.id == current_session.id),
+                )
+            )
+    return active_rows
+
+
+@router.delete("/sessions/{session_id}")
+def revoke_my_session(
+    session_id: int,
+    request: Request,
+    current_session: UserSession = Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    target = db.get(UserSession, session_id)
+    if not target or target.user_id != current_session.user_id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found.")
+    target.revoked_at = utc_now()
+    write_audit_log(
+        db,
+        user_id=current_session.user_id,
+        action="auth.session.revoke",
+        resource_type="user_session",
+        resource_id=target.token_jti,
+        result="success",
+        session_id=current_session.token_jti,
+        request_id=get_request_id(request),
+    )
+    db.commit()
+    return {"message": "Session revoked."}
+
+
+@router.post("/change-password")
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    current_session: UserSession = Depends(get_current_session),
+    db: Session = Depends(get_db),
+):
+    user = current_session.user
+    if not verify_password(payload.current_password, user.password_hash):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Current password is incorrect.")
+    user.password_hash = hash_password(payload.new_password)
+    # Revoke all other active sessions
+    for s in db.scalars(
+        select(UserSession).where(
+            UserSession.user_id == user.id,
+            UserSession.id != current_session.id,
+            UserSession.revoked_at.is_(None),
+        )
+    ).all():
+        s.revoked_at = utc_now()
+    write_audit_log(
+        db,
+        user_id=user.id,
+        action="auth.password.change",
+        resource_type="user",
+        resource_id=str(user.id),
+        result="success",
+        session_id=current_session.token_jti,
+        request_id=get_request_id(request),
+    )
+    db.commit()
+    return {"message": "Password updated and other active sessions revoked."}
+
+
+@router.post("/password-reset/request", response_model=PasswordResetRequestResponse)
+def request_password_reset(
+    payload: PasswordResetRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    ident = payload.username_or_email.strip()
+    ip = get_client_ip(request)
+    allowed, _cnt = get_rate_limiter().check_and_increment(f"pwd_reset:{ip}", limit=10, window_seconds=60)
+    if not allowed:
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail="Too many reset requests.")
+
+    user = db.scalar(select(User).where(or_(User.username == ident, User.email == ident)))
+    dev_token: Optional[str] = None
+    settings = get_settings()
+
+    if user is not None and user.is_active:
+        raw_token = secrets.token_urlsafe(24)
+        db.add(
+            PasswordResetToken(
+                user_id=user.id,
+                token_hash=compute_sha256(raw_token.encode("utf-8")),
+                expires_at=utc_now() + timedelta(minutes=15),
+            )
+        )
+        write_audit_log(
+            db,
+            user_id=user.id,
+            action="auth.password_reset.request",
+            resource_type="user",
+            resource_id=str(user.id),
+            result="success",
+            session_id=None,
+            request_id=get_request_id(request),
+            details={"ip": ip},
+        )
+        db.commit()
+        dispatch_external_alert(
+            title="Self-Service Password Reset Requested",
+            severity="Low",
+            message=f"Reset token generated for account '{user.username}'.",
+        )
+        if settings.APP_ENV.lower() == "development":
+            dev_token = raw_token
+
+    return PasswordResetRequestResponse(
+        message="If the account exists and is active, reset instructions have been issued.",
+        dev_reset_token=dev_token,
+    )
+
+
+@router.post("/password-reset/confirm")
+def confirm_password_reset(
+    payload: PasswordResetConfirm,
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    token_hash = compute_sha256(payload.token.strip().encode("utf-8"))
+    rec = db.scalar(select(PasswordResetToken).where(PasswordResetToken.token_hash == token_hash))
+    now = utc_now()
+    if not rec or rec.used_at is not None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid or already used reset token.")
+    exp = rec.expires_at.replace(tzinfo=timezone.utc) if rec.expires_at.tzinfo is None else rec.expires_at
+    if exp <= now:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Reset token has expired.")
+
+    user = db.get(User, rec.user_id)
+    if not user or not user.is_active:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Account unavailable for reset.")
+
+    user.password_hash = hash_password(payload.new_password)
+    rec.used_at = now
+    for s in db.scalars(
+        select(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None))
+    ).all():
+        s.revoked_at = now
+
+    write_audit_log(
+        db,
+        user_id=user.id,
+        action="auth.password_reset.confirm",
+        resource_type="user",
+        resource_id=str(user.id),
+        result="success",
+        session_id=None,
+        request_id=get_request_id(request),
+    )
+    db.commit()
+    return {"message": "Password reset complete. Sign in with your new password."}

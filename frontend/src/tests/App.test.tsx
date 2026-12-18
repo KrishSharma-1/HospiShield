@@ -3,16 +3,19 @@ import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { RiskBadge } from '../components/RiskBadge';
 import { AuthProvider } from '../context/AuthContext';
+import { ThemeProvider } from '../context/ThemeContext';
 import { LoginPage } from '../pages/LoginPage';
 
 describe('HospitalShield Frontend Components', () => {
   it('renders login page with synthetic demo accounts and security notice', () => {
     render(
-      <AuthProvider>
-        <MemoryRouter>
-          <LoginPage />
-        </MemoryRouter>
-      </AuthProvider>
+      <ThemeProvider>
+        <AuthProvider>
+          <MemoryRouter>
+            <LoginPage />
+          </MemoryRouter>
+        </AuthProvider>
+      </ThemeProvider>
     );
     expect(screen.getByText('HospitalShield')).toBeInTheDocument();
     expect(screen.getByText(/Synthetic Prototype Demo Accounts/i)).toBeInTheDocument();

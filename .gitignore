@@ -20,6 +20,8 @@ node_modules/
 dist/
 frontend/dist/
 frontend/.vite/
+frontend/playwright-report/
+frontend/test-results/
 *.tsbuildinfo
 
 # Local Runtime Data & Databases

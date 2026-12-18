@@ -1,14 +1,19 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CheckCircle2, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { apiRequest, ApiError } from '../api/client';
 import { Layout } from '../components/Layout';
 import { RiskBadge } from '../components/RiskBadge';
+import { TableControls } from '../components/TableControls';
 import type { AuditLogOut, AuditVerifyResponse } from '../types/api';
+import { exportToCsv, exportToPrintablePdf } from '../utils/export';
 
 export function AuditLogsPage() {
   const [logs, setLogs] = useState<AuditLogOut[]>([]);
   const [verifyReport, setVerifyReport] = useState<AuditVerifyResponse | null>(null);
   const [actionFilter, setActionFilter] = useState('');
+  const [sortBy, setSortBy] = useState('seq_desc');
+  const [page, setPage] = useState(1);
+  const pageSize = 15;
   const [tamperMsg, setTamperMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -48,6 +53,18 @@ export function AuditLogsPage() {
       }
     }
   };
+
+  const sortedLogs = useMemo(() => {
+    const list = [...logs];
+    if (sortBy === 'seq_asc') list.sort((a, b) => a.sequence_no - b.sequence_no);
+    else list.sort((a, b) => b.sequence_no - a.sequence_no);
+    return list;
+  }, [logs, sortBy]);
+
+  const pagedLogs = sortedLogs.slice((page - 1) * pageSize, page * pageSize);
+
+  const exportRows = () =>
+    sortedLogs.map((l) => [l.sequence_no, l.username || 'system', l.action, `${l.resource_type}:${l.resource_id}`, l.result, l.entry_hash, l.created_at]);
 
   return (
     <Layout title="Tamper-Evident Cryptographic Audit Logs">
@@ -105,6 +122,25 @@ export function AuditLogsPage() {
           </button>
         </div>
 
+        <TableControls
+          totalItems={sortedLogs.length}
+          page={page}
+          pageSize={pageSize}
+          onPageChange={setPage}
+          sortOptions={[
+            { value: 'seq_desc', label: 'Sequence Desc' },
+            { value: 'seq_asc', label: 'Sequence Asc' },
+          ]}
+          sortValue={sortBy}
+          onSortChange={setSortBy}
+          onExportCsv={() =>
+            exportToCsv('hospitalshield-audit-logs.csv', ['Seq', 'User', 'Action', 'Resource', 'Result', 'Hash', 'Timestamp'], exportRows())
+          }
+          onExportPdf={() =>
+            exportToPrintablePdf('Tamper-Evident Audit Log Report', ['Seq', 'User', 'Action', 'Resource', 'Result', 'Hash', 'Timestamp'], exportRows())
+          }
+        />
+
         <div className="rounded-xl bg-slate-900 border border-slate-800 overflow-x-auto">
           <table className="w-full text-xs text-left">
             <thead className="uppercase text-slate-400 border-b border-slate-800 bg-slate-950/60">
@@ -119,7 +155,7 @@ export function AuditLogsPage() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800">
-              {logs.map((l) => (
+              {pagedLogs.map((l) => (
                 <tr key={l.id} className="hover:bg-slate-800/30">
                   <td className="px-3 py-2 font-mono text-sky-300">#{l.sequence_no}</td>
                   <td className="px-3 py-2 text-slate-200">{l.username || 'system'}</td>

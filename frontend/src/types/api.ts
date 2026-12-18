@@ -155,6 +155,10 @@ export interface SecurityEventOut {
   username: string | null;
   source_ip: string;
   status: string;
+  assigned_analyst_id?: number | null;
+  assigned_analyst_name?: string | null;
+  triage_notes?: string;
+  tuning_applied?: string | null;
   is_simulated: boolean;
   metadata_json: string;
   risk_factors_json?: string;
@@ -232,6 +236,22 @@ export interface RiskBreakdownItem {
   count: number;
 }
 
+export interface RiskyUserOut {
+  user_id: number;
+  username: string;
+  full_name: string;
+  role: string;
+  event_count: number;
+  total_risk_score: number;
+}
+
+export interface SystemHealthOut {
+  database: string;
+  rate_limiter: string;
+  audit_chain: string;
+  backup_status: string;
+}
+
 export interface DashboardResponse {
   total_users: number;
   active_users: number;
@@ -249,8 +269,34 @@ export interface DashboardResponse {
   audit_chain_valid: boolean;
   trends: DashboardTrendPoint[];
   risk_breakdown: RiskBreakdownItem[];
+  top_risky_users?: RiskyUserOut[];
+  system_health?: SystemHealthOut | null;
   recent_incidents: IncidentOut[];
   recent_events: SecurityEventOut[];
+}
+
+export interface SessionOut {
+  id: number;
+  ip_address: string;
+  user_agent: string;
+  created_at: string;
+  expires_at: string;
+  is_current: boolean;
+}
+
+export interface BreakGlassOut {
+  id: number;
+  user_id: number;
+  username: string;
+  patient_id: number;
+  patient_mrn: string;
+  justification: string;
+  granted_at: string;
+  expires_at: string;
+  revoked_at: string | null;
+  reviewed_by: number | null;
+  review_notes: string;
+  reviewed_at: string | null;
 }
 
 export interface BackupVersionOut {
